@@ -1,0 +1,716 @@
+package data
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// --- Project CRUD ---
+
+func CreateProject(name string) (*Project, error) {
+	p := &Project{
+		ID:        uuid.New().String(),
+		Name:      name,
+		Status:    "active",
+		CreatedAt: time.Now(),
+	}
+	_, err := db.Exec(
+		"INSERT INTO projects (id, name, status, created_at, sort_order) VALUES (?, ?, ?, ?, ?)",
+		p.ID, p.Name, p.Status, p.CreatedAt.Format(time.RFC3339), 0,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create project: %w", err)
+	}
+	return p, nil
+}
+
+func ListProjects() ([]*Project, error) {
+	rows, err := db.Query("SELECT id, name, status, created_at, sort_order FROM projects ORDER BY sort_order ASC, created_at ASC")
+	if err != nil {
+		return nil, fmt.Errorf("list projects: %w", err)
+	}
+	defer rows.Close()
+
+	var projects []*Project
+	for rows.Next() {
+		p := &Project{}
+		var createdAt string
+		if err := rows.Scan(&p.ID, &p.Name, &p.Status, &createdAt, &p.SortOrder); err != nil {
+			return nil, fmt.Errorf("scan project: %w", err)
+		}
+		p.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)
+		projects = append(projects, p)
+	}
+	return projects, nil
+}
+
+func UpdateProjectStatus(id, status string) error {
+	_, err := db.Exec("UPDATE projects SET status = ? WHERE id = ?", status, id)
+	return err
+}
+
+func RenameProject(id, name string) error {
+	_, err := db.Exec("UPDATE projects SET name = ? WHERE id = ?", name, id)
+	return err
+}
+
+func DeleteProject(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err = tx.Exec("DELETE FROM follow_ups WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?)", id); err != nil {
+		return fmt.Errorf("delete follow_ups: %w", err)
+	}
+	if _, err = tx.Exec("DELETE FROM tasks WHERE project_id = ?", id); err != nil {
+		return fmt.Errorf("delete tasks: %w", err)
+	}
+	if _, err = tx.Exec("DELETE FROM projects WHERE id = ?", id); err != nil {
+		return fmt.Errorf("delete project: %w", err)
+	}
+	return tx.Commit()
+}
+
+// --- Task CRUD ---
+
+func CreateTask(projectID, name string) (*Task, error) {
+	t := &Task{
+		ID:        uuid.New().String(),
+		ProjectID: projectID,
+		Name:      name,
+		Priority:  "medium",
+		Status:    "todo",
+		FollowUps: []FollowUp{},
+		CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
+	}
+	_, err := db.Exec(
+		"INSERT INTO tasks (id, project_id, name, priority, status, due_date, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		t.ID, t.ProjectID, t.Name, t.Priority, t.Status, nil, "", t.CreatedAt.Format(time.RFC3339), t.UpdatedAt.Format(time.RFC3339),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create task: %w", err)
+	}
+	return t, nil
+}
+
+func ListTasks(projectID string) ([]*Task, error) {
+	rows, err := db.Query(
+		"SELECT id, project_id, name, priority, status, due_date, description, created_at, updated_at FROM tasks WHERE project_id = ? ORDER BY created_at ASC",
+		projectID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list tasks: %w", err)
+	}
+	defer rows.Close()
+
+	var tasks []*Task
+	for rows.Next() {
+		t := &Task{}
+		var createdAt, updatedAt string
+		var dueDate sql.NullString
+		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Name, &t.Priority, &t.Status, &dueDate, &t.Description, &createdAt, &updatedAt); err != nil {
+			return nil, fmt.Errorf("scan task: %w", err)
+		}
+		t.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)
+		t.UpdatedAt, _ = time.Parse(time.RFC3339, updatedAt)
+		if dueDate.Valid {
+			t.DueDate = &dueDate.String
+		}
+		t.FollowUps, _ = ListFollowUps(t.ID)
+		if t.FollowUps == nil {
+			t.FollowUps = []FollowUp{}
+		}
+		tasks = append(tasks, t)
+	}
+	return tasks, nil
+}
+
+func UpdateTask(taskID string, updates map[string]interface{}) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	now := time.Now().Format(time.RFC3339)
+	if _, err = tx.Exec("UPDATE tasks SET updated_at = ? WHERE id = ?", now, taskID); err != nil {
+		return fmt.Errorf("update updated_at: %w", err)
+	}
+
+	for k, v := range updates {
+		var q string
+		switch k {
+		case "name":
+			q = "UPDATE tasks SET name = ?, updated_at = ? WHERE id = ?"
+		case "priority":
+			q = "UPDATE tasks SET priority = ?, updated_at = ? WHERE id = ?"
+		case "status":
+			q = "UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?"
+		case "dueDate":
+			q = "UPDATE tasks SET due_date = ?, updated_at = ? WHERE id = ?"
+		case "description":
+			q = "UPDATE tasks SET description = ?, updated_at = ? WHERE id = ?"
+		default:
+			continue
+		}
+		if _, err := tx.Exec(q, v, now, taskID); err != nil {
+			return fmt.Errorf("update %s: %w", k, err)
+		}
+	}
+	return tx.Commit()
+}
+
+func DeleteTask(taskID string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err = tx.Exec("DELETE FROM follow_ups WHERE task_id = ?", taskID); err != nil {
+		return fmt.Errorf("delete follow_ups: %w", err)
+	}
+	if _, err = tx.Exec("DELETE FROM tasks WHERE id = ?", taskID); err != nil {
+		return fmt.Errorf("delete task: %w", err)
+	}
+	return tx.Commit()
+}
+
+// --- FollowUp CRUD ---
+
+func ListFollowUps(taskID string) ([]FollowUp, error) {
+	rows, err := db.Query("SELECT id, date, text FROM follow_ups WHERE task_id = ? ORDER BY date DESC, id DESC", taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var items []FollowUp
+	for rows.Next() {
+		f := FollowUp{}
+		if err := rows.Scan(&f.ID, &f.Date, &f.Text); err != nil {
+			return nil, err
+		}
+		items = append(items, f)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("rows iteration: %w", err)
+	}
+	return items, nil
+}
+
+func AddFollowUp(taskID, date, text string) (*FollowUp, error) {
+	f := &FollowUp{
+		ID:   uuid.New().String(),
+		Date: date,
+		Text: text,
+	}
+	_, err := db.Exec("INSERT INTO follow_ups (id, task_id, date, text) VALUES (?, ?, ?, ?)",
+		f.ID, taskID, f.Date, f.Text)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// ── Notebook CRUD ──
+
+func CreateNotebook(name string) (*Notebook, error) {
+	n := &Notebook{
+		ID:        uuid.New().String(),
+		Name:      name,
+		Status:    "open",
+		CreatedAt: time.Now(),
+	}
+	_, err := db.Exec("INSERT INTO notebooks (id, name, status, created_at, sort_order) VALUES (?, ?, ?, ?, ?)",
+		n.ID, n.Name, n.Status, n.CreatedAt.Format(time.RFC3339), 0)
+	if err != nil {
+		return nil, fmt.Errorf("create notebook: %w", err)
+	}
+	return n, nil
+}
+
+func ListNotebooks() ([]*Notebook, error) {
+	rows, err := db.Query("SELECT id, name, status, created_at, sort_order FROM notebooks ORDER BY sort_order ASC, created_at ASC")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []*Notebook
+	for rows.Next() {
+		n := &Notebook{}
+		var ca string
+		if err := rows.Scan(&n.ID, &n.Name, &n.Status, &ca, &n.SortOrder); err != nil {
+			return nil, err
+		}
+		n.CreatedAt, _ = time.Parse(time.RFC3339, ca)
+		list = append(list, n)
+	}
+	return list, nil
+}
+
+func UpdateNotebookStatus(id, status string) error {
+	_, err := db.Exec("UPDATE notebooks SET status = ? WHERE id = ?", status, id)
+	return err
+}
+
+func RenameNotebook(id, name string) error {
+	_, err := db.Exec("UPDATE notebooks SET name = ? WHERE id = ?", name, id)
+	return err
+}
+
+func DeleteNotebook(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err = tx.Exec("DELETE FROM diary_tags WHERE notebook_id = ?", id); err != nil {
+		return fmt.Errorf("delete diary_tags: %w", err)
+	}
+	if _, err = tx.Exec("DELETE FROM diaries WHERE notebook_id = ?", id); err != nil {
+		return fmt.Errorf("delete diaries: %w", err)
+	}
+	if _, err = tx.Exec("DELETE FROM notebooks WHERE id = ?", id); err != nil {
+		return fmt.Errorf("delete notebook: %w", err)
+	}
+	return tx.Commit()
+}
+
+// ── Diary CRUD ──
+
+func GetOrCreateDiary(notebookID, date string) (*Diary, error) {
+	// Try to find existing
+	d, err := findDiary(notebookID, date)
+	if err == nil && d != nil {
+		return d, nil
+	}
+	// Create new
+	t := time.Now()
+	title := t.Format("2006年01月02日") + "随记"
+	d = &Diary{
+		ID:         uuid.New().String(),
+		NotebookID: notebookID,
+		Date:       date,
+		Title:      title,
+		Content:    "",
+		Tags:       []string{},
+		CreatedAt:  t,
+		UpdatedAt:  t,
+	}
+	_, err = db.Exec("INSERT INTO diaries (id, notebook_id, date, title, weather, mood, content, tags, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		d.ID, d.NotebookID, d.Date, d.Title, nil, nil, d.Content, "[]", d.CreatedAt.Format(time.RFC3339), d.UpdatedAt.Format(time.RFC3339))
+	if err != nil {
+		return nil, fmt.Errorf("create diary: %w", err)
+	}
+	return d, nil
+}
+
+func findDiary(notebookID, date string) (*Diary, error) {
+	row := db.QueryRow("SELECT id, notebook_id, date, title, weather, mood, content, tags, created_at, updated_at FROM diaries WHERE notebook_id = ? AND date = ?", notebookID, date)
+	d := &Diary{}
+	var weather, mood sql.NullString
+	var tags, ca, ua string
+	if err := row.Scan(&d.ID, &d.NotebookID, &d.Date, &d.Title, &weather, &mood, &d.Content, &tags, &ca, &ua); err != nil {
+		return nil, err
+	}
+	if weather.Valid { d.Weather = &weather.String }
+	if mood.Valid { d.Mood = &mood.String }
+	d.CreatedAt, _ = time.Parse(time.RFC3339, ca)
+	d.UpdatedAt, _ = time.Parse(time.RFC3339, ua)
+	// Parse tags JSON
+	json.Unmarshal([]byte(tags), &d.Tags)
+	return d, nil
+}
+
+func UpdateDiary(id string, updates map[string]interface{}) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	now := time.Now().Format(time.RFC3339)
+	if _, err = tx.Exec("UPDATE diaries SET updated_at = ? WHERE id = ?", now, id); err != nil {
+		return fmt.Errorf("update updated_at: %w", err)
+	}
+	for k, v := range updates {
+		var q string
+		switch k {
+		case "title":
+			q = "UPDATE diaries SET title = ?, updated_at = ? WHERE id = ?"
+		case "content":
+			q = "UPDATE diaries SET content = ?, updated_at = ? WHERE id = ?"
+		case "weather":
+			q = "UPDATE diaries SET weather = ?, updated_at = ? WHERE id = ?"
+		case "mood":
+			q = "UPDATE diaries SET mood = ?, updated_at = ? WHERE id = ?"
+		case "tags":
+			b, _ := json.Marshal(v)
+			q = "UPDATE diaries SET tags = ?, updated_at = ? WHERE id = ?"
+			v = string(b)
+		default:
+			continue
+		}
+		if _, err = tx.Exec(q, v, now, id); err != nil {
+			return fmt.Errorf("update %s: %w", k, err)
+		}
+	}
+	return tx.Commit()
+}
+
+func ListDiariesByNotebook(notebookID string) ([]*Diary, error) {
+	rows, err := db.Query("SELECT id, notebook_id, date, title, weather, mood, content, tags, created_at, updated_at FROM diaries WHERE notebook_id = ? ORDER BY date DESC", notebookID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanDiaries(rows)
+}
+
+func ListDiariesByTag(notebookID, tag string) ([]*Diary, error) {
+	rows, err := db.Query("SELECT id, notebook_id, date, title, weather, mood, content, tags, created_at, updated_at FROM diaries WHERE notebook_id = ? AND EXISTS (SELECT 1 FROM json_each(tags) WHERE value = ?) ORDER BY date DESC", notebookID, tag)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanDiaries(rows)
+}
+
+func ListDiaryDates(notebookID string) ([]string, error) {
+	rows, err := db.Query("SELECT date FROM diaries WHERE notebook_id = ? ORDER BY date ASC", notebookID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var dates []string
+	for rows.Next() {
+		var d string
+		rows.Scan(&d)
+		dates = append(dates, d)
+	}
+	return dates, nil
+}
+
+func scanDiaries(rows *sql.Rows) ([]*Diary, error) {
+	var list []*Diary
+	for rows.Next() {
+		d := &Diary{}
+		var weather, mood sql.NullString
+		var tags, ca, ua string
+		if err := rows.Scan(&d.ID, &d.NotebookID, &d.Date, &d.Title, &weather, &mood, &d.Content, &tags, &ca, &ua); err != nil {
+			return nil, err
+		}
+		if weather.Valid { d.Weather = &weather.String }
+		if mood.Valid { d.Mood = &mood.String }
+		d.CreatedAt, _ = time.Parse(time.RFC3339, ca)
+		d.UpdatedAt, _ = time.Parse(time.RFC3339, ua)
+		json.Unmarshal([]byte(tags), &d.Tags)
+		if d.Tags == nil { d.Tags = []string{} }
+		list = append(list, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("rows iteration: %w", err)
+	}
+	return list, nil
+}
+
+// ── Tag CRUD ──
+
+func AddDiaryTag(notebookID, name string) error {
+	_, err := db.Exec("INSERT OR IGNORE INTO diary_tags (id, notebook_id, name) VALUES (?, ?, ?)", uuid.New().String(), notebookID, name)
+	return err
+}
+
+func RemoveDiaryTag(notebookID, name string) error {
+	_, err := db.Exec("DELETE FROM diary_tags WHERE notebook_id = ? AND name = ?", notebookID, name)
+	return err
+}
+
+func ListDiaryTags(notebookID string) ([]string, error) {
+	rows, err := db.Query("SELECT name FROM diary_tags WHERE notebook_id = ? ORDER BY name ASC", notebookID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []string
+	for rows.Next() {
+		var n string
+		rows.Scan(&n)
+		list = append(list, n)
+	}
+	return list, nil
+}
+
+// ── Knowledge Category CRUD ──
+
+func CreateKnowledgeCategory(name string, parentID *string) (*KnowledgeCategory, error) {
+	var level int
+	if parentID == nil {
+		level = 1
+	} else {
+		var parentLevel int
+		err := db.QueryRow("SELECT level FROM knowledge_categories WHERE id = ?", *parentID).Scan(&parentLevel)
+		if err != nil {
+			return nil, fmt.Errorf("parent not found: %w", err)
+		}
+		level = parentLevel + 1
+		if level > 3 {
+			return nil, fmt.Errorf("max level 3 exceeded")
+		}
+	}
+	cat := &KnowledgeCategory{
+		ID:   uuid.New().String(),
+		Name: name, ParentID: parentID, Level: level,
+	}
+	_, err := db.Exec("INSERT INTO knowledge_categories (id, name, parent_id, level, sort_order) VALUES (?, ?, ?, ?, ?)",
+		cat.ID, cat.Name, parentID, level, 0)
+	if err != nil {
+		return nil, fmt.Errorf("create category: %w", err)
+	}
+	return cat, nil
+}
+
+func ListKnowledgeCategories() ([]*KnowledgeCategory, error) {
+	rows, err := db.Query("SELECT id, name, parent_id, level, sort_order FROM knowledge_categories ORDER BY sort_order ASC, name ASC")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := make([]*KnowledgeCategory, 0)
+	for rows.Next() {
+		c := &KnowledgeCategory{}
+		var pid *string
+		if err := rows.Scan(&c.ID, &c.Name, &pid, &c.Level, &c.SortOrder); err != nil {
+			return nil, err
+		}
+		c.ParentID = pid
+		list = append(list, c)
+	}
+	return list, nil
+}
+
+func RenameKnowledgeCategory(id, name string) error {
+	_, err := db.Exec("UPDATE knowledge_categories SET name = ? WHERE id = ?", name, id)
+	return err
+}
+
+func UpdateCategorySortOrder(id string, sortOrder int) error {
+	_, err := db.Exec("UPDATE knowledge_categories SET sort_order = ? WHERE id = ?", sortOrder, id)
+	return err
+}
+
+func DeleteKnowledgeCategory(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	// 在同一事务内递归收集所有后代分类 ID，避免开新事务导致状态不一致
+	allIDs, err := collectDescendantCategoryIDs(tx, id)
+	if err != nil {
+		return fmt.Errorf("collect descendants: %w", err)
+	}
+	allIDs = append([]string{id}, allIDs...)
+
+	// 用占位符列表批量删除
+	for _, cid := range allIDs {
+		if _, err = tx.Exec("DELETE FROM backlinks WHERE source_doc_id IN (SELECT id FROM knowledge_documents WHERE category_id = ?)", cid); err != nil {
+			return fmt.Errorf("delete backlinks for %s: %w", cid, err)
+		}
+		if _, err = tx.Exec("DELETE FROM knowledge_documents WHERE category_id = ?", cid); err != nil {
+			return fmt.Errorf("delete docs for %s: %w", cid, err)
+		}
+		if _, err = tx.Exec("DELETE FROM knowledge_categories WHERE id = ?", cid); err != nil {
+			return fmt.Errorf("delete category %s: %w", cid, err)
+		}
+	}
+
+	return tx.Commit()
+}
+
+// collectDescendantCategoryIDs 递归收集指定分类下的所有后代分类 ID（不含自身）
+func collectDescendantCategoryIDs(tx *sql.Tx, parentID string) ([]string, error) {
+	var ids []string
+	rows, err := tx.Query("SELECT id FROM knowledge_categories WHERE parent_id = ?", parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var subIDs []string
+	for rows.Next() {
+		var subID string
+		if err = rows.Scan(&subID); err != nil {
+			return nil, err
+		}
+		subIDs = append(subIDs, subID)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+
+	for _, subID := range subIDs {
+		ids = append(ids, subID)
+		grandchildren, err := collectDescendantCategoryIDs(tx, subID)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, grandchildren...)
+	}
+	return ids, nil
+}
+
+// ── Knowledge Document CRUD ──
+
+func CreateKnowledgeDocument(categoryID, title string) (*KnowledgeDocument, error) {
+	now := time.Now()
+	doc := &KnowledgeDocument{
+		ID: uuid.New().String(), CategoryID: categoryID, Title: title,
+		Content: "", CreatedAt: now, UpdatedAt: now,
+	}
+	_, err := db.Exec("INSERT INTO knowledge_documents (id, category_id, title, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+		doc.ID, doc.CategoryID, doc.Title, doc.Content, doc.CreatedAt.Format(time.RFC3339), doc.UpdatedAt.Format(time.RFC3339))
+	if err != nil {
+		return nil, fmt.Errorf("create doc: %w", err)
+	}
+	return doc, nil
+}
+
+func ListKnowledgeDocuments(categoryID string) ([]*KnowledgeDocument, error) {
+	rows, err := db.Query("SELECT id, category_id, title, content, created_at, updated_at FROM knowledge_documents WHERE category_id = ? ORDER BY updated_at DESC", categoryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanKnowledgeDocs(rows)
+}
+
+func ListAllKnowledgeDocuments() ([]*KnowledgeDocument, error) {
+	// 树形视图只需要元数据，不需要 content（可能很大）。用 '' 占位保持字段结构一致。
+	rows, err := db.Query("SELECT id, category_id, title, '' AS content, created_at, updated_at FROM knowledge_documents ORDER BY updated_at DESC")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanKnowledgeDocs(rows)
+}
+
+// GetKnowledgeDocument 按 ID 获取单个文档完整内容（含 content 字段）
+func GetKnowledgeDocument(id string) (*KnowledgeDocument, error) {
+	rows, err := db.Query("SELECT id, category_id, title, content, created_at, updated_at FROM knowledge_documents WHERE id = ?", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	docs, err := scanKnowledgeDocs(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(docs) == 0 {
+		return nil, fmt.Errorf("document not found: %s", id)
+	}
+	return docs[0], nil
+}
+
+func UpdateKnowledgeDocument(id string, updates map[string]interface{}) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	now := time.Now().Format(time.RFC3339)
+	if _, err = tx.Exec("UPDATE knowledge_documents SET updated_at = ? WHERE id = ?", now, id); err != nil {
+		return fmt.Errorf("update updated_at: %w", err)
+	}
+
+	for k, v := range updates {
+		var q string
+		switch k {
+		case "title":
+			q = "UPDATE knowledge_documents SET title = ? WHERE id = ?"
+		case "content":
+			q = "UPDATE knowledge_documents SET content = ? WHERE id = ?"
+		case "categoryId":
+			q = "UPDATE knowledge_documents SET category_id = ? WHERE id = ?"
+		default:
+			continue
+		}
+		if _, err = tx.Exec(q, v, id); err != nil {
+			return fmt.Errorf("update %s: %w", k, err)
+		}
+	}
+
+	return tx.Commit()
+}
+
+func DeleteKnowledgeDocument(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err = tx.Exec("DELETE FROM backlinks WHERE source_doc_id = ? OR target_doc_id = ?", id, id); err != nil {
+		return fmt.Errorf("delete backlinks: %w", err)
+	}
+	if _, err = tx.Exec("DELETE FROM knowledge_documents WHERE id = ?", id); err != nil {
+		return fmt.Errorf("delete doc: %w", err)
+	}
+	return tx.Commit()
+}
+
+func scanKnowledgeDocs(rows *sql.Rows) ([]*KnowledgeDocument, error) {
+	list := make([]*KnowledgeDocument, 0)
+	for rows.Next() {
+		d := &KnowledgeDocument{}
+		var ca, ua string
+		if err := rows.Scan(&d.ID, &d.CategoryID, &d.Title, &d.Content, &ca, &ua); err != nil {
+			return nil, err
+		}
+		d.CreatedAt, _ = time.Parse(time.RFC3339, ca)
+		d.UpdatedAt, _ = time.Parse(time.RFC3339, ua)
+		list = append(list, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("rows iteration: %w", err)
+	}
+	return list, nil
+}
+
+// ── Backlink ──
+
+func AddBacklink(sourceID, targetID, context string) error {
+	_, err := db.Exec("INSERT OR IGNORE INTO backlinks (source_doc_id, target_doc_id, context) VALUES (?, ?, ?)", sourceID, targetID, context)
+	return err
+}
+
+func ListBacklinks(targetDocID string) ([]Backlink, error) {
+	rows, err := db.Query("SELECT b.source_doc_id, b.target_doc_id, b.context, COALESCE(d.title, '') FROM backlinks b LEFT JOIN knowledge_documents d ON b.source_doc_id = d.id WHERE b.target_doc_id = ?", targetDocID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []Backlink
+	for rows.Next() {
+		b := Backlink{}
+		if err := rows.Scan(&b.SourceDocID, &b.TargetDocID, &b.Context, &b.SourceTitle); err != nil {
+			return nil, err
+		}
+		list = append(list, b)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("rows iteration: %w", err)
+	}
+	return list, nil
+}

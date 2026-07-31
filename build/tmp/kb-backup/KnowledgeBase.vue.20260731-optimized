@@ -1,0 +1,1723 @@
+<script setup lang="ts">
+import { ref, computed, watch, onMounted, nextTick, onErrorCaptured } from 'vue'
+import { useKnowledgeStore } from '../stores/knowledge'
+import { YuqueRichText } from 'yuque-editor-core/vue'
+import type { YuqueEditorRef, UploadResult } from 'yuque-editor-core/editor'
+import {
+  FileAddOutlined,
+  SearchOutlined,
+  EditOutlined,
+  DeleteOutlined,
+  FolderOutlined,
+  FolderAddOutlined,
+  FileOutlined,
+} from '@ant-design/icons-vue'
+
+const store = useKnowledgeStore()
+
+onErrorCaptured((err) => {
+  console.error('组件渲染错误:', err)
+  return false
+})
+
+const searchKeyword = ref('')
+const isSearching = computed(() => searchKeyword.value.length > 0)
+
+const editorRef = ref<YuqueEditorRef | null>(null)
+const editorContent = ref('')
+const docTitle = ref('')
+const isEditorLoading = ref(true)
+/**
+ * 待注入编辑器的内容暂存
+ *
+ * 背景：YuqueRichText 组件用 :key="activeTabId" 强制在切换 tab 时重建。
+ * 重建流程是异步的（createYuqueEditor 返回 Promise）：
+ *   1. selectDocument 改变 activeTabId → 触发 :key 变化 → 组件销毁重建
+ *   2. 新组件 onMounted → init() → createYuqueEditor({ value: props.value })
+ *   3. 但此时 props.value 还是空（editorContent 还没更新）
+ *   4. 之后 editorContent 更新触发 watch，但 watch 中 if(!api) return，api 还没就绪
+ *   5. 内容永远丢失，编辑器保持空白
+ *
+ * 修复：先用 pendingContent 暂存内容，等 onLoad 触发后（api 已就绪）主动调用 setContent
+ */
+const pendingContent = ref<string | null>(null)
+
+const expandedKeys = ref<Set<string>>(new Set())
+const showNewCatModal = ref(false)
+const newCatName = ref('')
+
+/** 大纲数据 - 从编辑器内容解析 */
+interface OutlineItem {
+  level: number
+  text: string
+  id: string
+}
+const outlineItems = ref<OutlineItem[]>([])
+const outlineRef = ref<HTMLElement | null>(null)
+
+/** 解析编辑器内容中的标题结构 */
+function parseOutline() {
+  if (!editorRef.value || !editorRef.value.getContent) return
+  try {
+    const html = editorContent.value
+    if (!html) {
+      outlineItems.value = []
+      return
+    }
+    const parser = new DOMParser()
+    const doc = parser.parseFromString(html, 'text/html')
+    const headings = doc.querySelectorAll('h1, h2, h3, h4, h5, h6')
+    const items: OutlineItem[] = []
+    headings.forEach((h, idx) => {
+      const level = parseInt(h.tagName.substring(1))
+      items.push({
+        level,
+        text: (h.textContent || '').trim(),
+        id: `heading-${idx}`
+      })
+    })
+    outlineItems.value = items
+  } catch {
+    outlineItems.value = []
+  }
+}
+
+/** 滚动到指定标题 */
+function scrollToHeading(item: OutlineItem) {
+  if (!editorRef.value) return
+  const engine = document.querySelector('.ne-editor .ne-engine')
+  if (!engine) return
+  // yuque-editor-core 将标题渲染为自定义元素 ne-h1 / ne-h2 ... 而非标准 h1/h2
+  const headingEls = engine.querySelectorAll('ne-h1, ne-h2, ne-h3, ne-h4, ne-h5, ne-h6')
+  const idx = parseInt(item.id.replace('heading-', ''))
+  if (headingEls[idx]) {
+    headingEls[idx].scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+}
+
+const contextMenu = ref<{ visible: boolean; x: number; y: number; node: any; type: 'category' | 'doc' }>({
+  visible: false, x: 0, y: 0, node: null, type: 'category'
+})
+
+const filteredDocs = computed(() => {
+  if (!isSearching.value) return []
+  const kw = searchKeyword.value.toLowerCase()
+  return store.documents.filter(d => d.title.toLowerCase().includes(kw))
+})
+
+function toggleExpand(id: string) {
+  if (expandedKeys.value.has(id)) {
+    expandedKeys.value.delete(id)
+  } else {
+    expandedKeys.value.add(id)
+  }
+}
+
+function isExpanded(id: string) {
+  return expandedKeys.value.has(id)
+}
+
+function handleCategoryClick(node: any) {
+  toggleExpand(node.id)
+  store.selectedCategoryId = node.id
+}
+
+/** 判断分类节点是否有内容（子分类或文档） */
+function hasContent(node: any): boolean {
+  return (node.children && node.children.length > 0) || (node.docs && node.docs.length > 0)
+}
+
+async function selectDocument(doc: any) {
+  searchKeyword.value = ''
+
+  // 清空 editorContent 避免新组件用旧内容初始化
+  editorContent.value = ''
+
+  // store.selectDocument 会切换 activeTabId（触发 :key 变化导致组件重建）
+  // 同时若 doc.content 为空（ListAllKnowledgeDocuments 不返回 content），会调用 loadDocContent 加载完整内容
+  await store.selectDocument(doc)
+
+  // store.selectDocument 后 store.currentDoc 才是完整内容（loadDocContent 已写入）
+  const fullDoc = store.currentDoc
+  // 暂存待加载内容，等编辑器 onLoad 触发后（api 已就绪）主动注入
+  pendingContent.value = fullDoc?.content || ''
+
+  docTitle.value = fullDoc?.title || doc.title
+  isEditorLoading.value = true
+
+  // 超时兜底：8 秒后自动关闭 loading，防止 onLoad 未触发时卡死
+  setTimeout(() => {
+    if (isEditorLoading.value) {
+      isEditorLoading.value = false
+      console.warn('[Editor] loading 超时，强制关闭')
+    }
+  }, 8000)
+}
+
+function handleEditorChange(value: string) {
+  editorContent.value = value
+  store.markModified(store.activeTabId!)
+  parseOutline()
+}
+
+function handleEditorLoad() {
+  isEditorLoading.value = false
+  
+  // 编辑器 onLoad 触发时，yuque-editor-core 的 vue 组件内部 api 还未赋值
+  // 所以不能用 editorRef.value.setContent 立即注入，需要等下一个事件循环
+  if (pendingContent.value !== null) {
+    const content = pendingContent.value
+    pendingContent.value = null
+    setTimeout(() => {
+      try {
+        if (editorRef.value && typeof editorRef.value.setContent === 'function') {
+          editorRef.value.setContent(content, 'text/html')
+          editorContent.value = content
+          setTimeout(parseOutline, 200)
+        } else {
+          console.error('[Editor] editorRef 未就绪，重新入队 pendingContent')
+          pendingContent.value = content
+        }
+      } catch (e) {
+        console.error('[Editor] 注入内容失败:', e)
+        pendingContent.value = content
+      }
+    }, 50)
+  }
+
+  // ── Ctrl+A 全选 + Delete 删除兜底 ──
+  // 保存 handler 引用，每次重建时先清理旧 handler，防止重复绑定导致事件混乱。
+  let keydownHandler: ((e: Event) => void) | null = null
+  setTimeout(() => {
+    const container = document.querySelector('.editor-scroll-wrap')
+    if (!container) return
+    // 清理旧的 handler（文档切换重建时）
+    if (keydownHandler) {
+      container.removeEventListener('keydown', keydownHandler, { capture: true })
+      keydownHandler = null
+    }
+    keydownHandler = (e: Event) => {
+      const ke = e as KeyboardEvent
+      const active = document.activeElement
+      if (!container!.contains(active)) return
+
+      if ((ke.ctrlKey || ke.metaKey) && ke.key === 'a') {
+        ke.preventDefault()
+        ke.stopPropagation()
+        editorRef.value?.selectAll()
+        return
+      }
+
+      // Delete / Backspace：浏览器有非折叠选区时使用原生删除
+      if (ke.key === 'Delete' || ke.key === 'Backspace') {
+        const sel = document.getSelection()
+        if (sel && !sel.isCollapsed && container!.contains(sel.anchorNode)) {
+          ke.preventDefault()
+          ke.stopPropagation()
+          document.execCommand('delete')
+        }
+      }
+    }
+    container.addEventListener('keydown', keydownHandler, { capture: true })
+  }, 300)
+
+  // ── 图片双击预览 ──
+  setTimeout(async () => {
+    const container = document.querySelector('.editor-scroll-wrap')
+    if (!container) return
+    try {
+      const Viewer = (await import('viewerjs')).default
+      await import('viewerjs/dist/viewer.css' as string)
+      let viewerInstance: any = null
+      container.addEventListener('dblclick', (e: Event) => {
+        const target = e.target as HTMLElement
+        const img = target.closest('img, .ne-image img')
+        if (!img || !container.contains(img)) return
+        e.preventDefault()
+        e.stopPropagation()
+        // 使用离屏 clone 而非原始 img，防止 viewerjs 绑定 click 到原图
+        viewerInstance?.destroy()
+        const clone = document.createElement('img')
+        clone.src = (img as HTMLImageElement).src
+        clone.style.cssText = 'display:none;position:fixed;left:-9999px;top:-9999px'
+        document.body.appendChild(clone)
+        viewerInstance = new Viewer(clone, {
+          backdrop: true,
+          movable: true,
+          scalable: true,
+          toolbar: true,
+          title: false,
+          navbar: false,
+          viewed() {
+            (this as any).viewer.zoomTo(1)
+          },
+          hidden() {
+            viewerInstance?.destroy()
+            viewerInstance = null
+            if (clone.parentNode) clone.parentNode.removeChild(clone)
+          }
+        })
+        viewerInstance.show()
+      }, { capture: true })
+    } catch (e) {
+      console.warn('[Image] viewerjs 加载失败:', e)
+    }
+  }, 500)
+}
+
+async function handleTitleChange() {
+  if (store.currentDoc && docTitle.value !== store.currentDoc.title) {
+    await store.saveDocument(store.currentDoc.id, { title: docTitle.value })
+  }
+}
+
+function handleEditorError(error: Error) {
+  console.error('[YuqueEditor] Error:', error)
+}
+
+/**
+ * 图片上传回调 - 压缩图片后以 base64 内嵌
+ * 策略：最大宽度 1920px，JPEG 质量 0.8，PNG 保持原格式
+ */
+async function handleUploadImage(params: {
+  type: 'url' | 'file' | 'base64'
+  data: string | File
+}): Promise<{ url: string; size: number; filename?: string }> {
+  try {
+    let sourceImage: HTMLImageElement
+    let mimeType = 'image/png'
+    let originalSize = 0
+
+    if (params.type === 'url') {
+      // URL 类型直接返回
+      return { url: params.data as string, size: 0 }
+    }
+
+    // 获取图片数据
+    let dataUrl: string
+    if (params.type === 'file') {
+      const file = params.data as File
+      mimeType = file.type
+      originalSize = file.size
+      dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result as string)
+        reader.onerror = reject
+        reader.readAsDataURL(file)
+      })
+    } else {
+      // base64 类型
+      dataUrl = params.data as string
+      originalSize = Math.round((dataUrl.length - 22) * 3 / 4) // 估算原始大小
+
+      // 提取 MIME 类型
+      if (dataUrl.startsWith('data:image/')) {
+        const end = dataUrl.indexOf(';')
+        if (end > 0) {
+          mimeType = dataUrl.substring(5, end)
+        }
+      }
+    }
+
+    // 如果图片小于 500KB，直接返回不压缩
+    if (originalSize < 500 * 1024) {
+      return { url: dataUrl, size: originalSize }
+    }
+
+    // 加载图片到 Image 对象
+    sourceImage = await loadImage(dataUrl)
+
+    // 压缩参数
+    const MAX_WIDTH = 1920
+    const QUALITY = 0.8
+    let targetWidth = sourceImage.naturalWidth
+    let targetHeight = sourceImage.naturalHeight
+
+    // 如果宽度超过最大值，按比例缩放
+    if (targetWidth > MAX_WIDTH) {
+      targetHeight = Math.round(targetHeight * (MAX_WIDTH / targetWidth))
+      targetWidth = MAX_WIDTH
+    }
+
+    // 创建 Canvas 绘制压缩后的图片
+    const canvas = document.createElement('canvas')
+    canvas.width = targetWidth
+    canvas.height = targetHeight
+    const ctx = canvas.getContext('2d')!
+
+    // 对于带透明通道的图片（PNG），保持 PNG 格式
+    // 对于其他格式，统一转为 JPEG 以获得更好的压缩率
+    const outputFormat = mimeType === 'image/png' ? 'image/png' : 'image/jpeg'
+
+    // 白色背景（JPEG 不支持透明）
+    if (outputFormat === 'image/jpeg') {
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, targetWidth, targetHeight)
+    }
+
+    // 绘制图片
+    ctx.drawImage(sourceImage, 0, 0, targetWidth, targetHeight)
+
+    // 输出压缩后的 data URL
+    const compressedUrl = canvas.toDataURL(outputFormat, outputFormat === 'image/jpeg' ? QUALITY : undefined)
+    const compressedSize = Math.round((compressedUrl.length - 22) * 3 / 4)
+
+    console.log(`[Image] 压缩: ${formatSize(originalSize)} → ${formatSize(compressedSize)} (${Math.round((1 - compressedSize / originalSize) * 100)}%)`)
+
+    return { url: compressedUrl, size: compressedSize }
+  } catch (e) {
+    console.error('[UploadImage] 压缩失败，使用原图:', e)
+    // 压缩失败时降级返回原图
+    if (params.type === 'url') {
+      return { url: params.data as string, size: 0 }
+    }
+    return { url: params.data as string, size: 0 }
+  }
+}
+
+/** 加载图片到 HTMLImageElement */
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = reject
+    img.src = src
+  })
+}
+
+/** 格式化文件大小 */
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes}B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`
+  return `${(bytes / 1024 / 1024).toFixed(2)}MB`
+}
+
+function showContextMenu(e: MouseEvent, node: any, type: 'category' | 'doc') {
+  e.stopPropagation()
+  e.preventDefault()
+  contextMenu.value = { visible: true, x: e.clientX, y: e.clientY, node, type }
+  const closeMenu = () => {
+    contextMenu.value.visible = false
+    document.removeEventListener('click', closeMenu)
+    document.removeEventListener('contextmenu', closeMenu)
+  }
+  document.addEventListener('click', closeMenu)
+  document.addEventListener('contextmenu', closeMenu)
+}
+
+async function handleMenuAction(action: string) {
+  const node = contextMenu.value.node
+  const type = contextMenu.value.type
+  contextMenu.value.visible = false
+  if (!node) return
+
+  try {
+    if (action === 'newSibling') {
+      // 新增同级目录
+      const name = prompt('请输入分类名称')
+      if (name) {
+        await store.addCategory(name, node.parentId || null)
+      }
+    } else if (action === 'newSub') {
+      // 新增子级目录
+      const name = prompt('请输入分类名称')
+      if (name) {
+        await store.addCategory(name, node.id)
+        expandedKeys.value.add(node.id)
+      }
+    } else if (action === 'newDoc') {
+      // 在当前分类下新增文档
+      await store.addDocument(node.id, '无标题')
+      expandedKeys.value.add(node.id)
+    } else if (action === 'rename') {
+      const newName = prompt('请输入新名称', node.name)
+      if (newName) {
+        await store.renameCategory(node.id, newName)
+      }
+    } else if (action === 'renameDoc') {
+      const newName = prompt('请输入新名称', node.title)
+      if (newName) {
+        await store.saveDocument(node.id, { title: newName })
+      }
+    } else if (action === 'delete') {
+      if (confirm(`确定删除分类 "${node.name}" 吗？\n该分类下的所有子分类和文档也将被删除。`)) {
+        await store.deleteCategory(node.id)
+      }
+    } else if (action === 'deleteDoc') {
+      if (confirm(`确定删除文档 "${node.title}" 吗？`)) {
+        await store.deleteDocument(node.id)
+      }
+    }
+  } catch (e) {
+    console.error('菜单操作失败:', e)
+    alert('操作失败: ' + (e instanceof Error ? e.message : String(e)))
+  }
+}
+
+async function createCategory() {
+  const name = newCatName.value.trim()
+  if (!name) return
+  showNewCatModal.value = false
+  newCatName.value = ''
+  await nextTick()
+  try {
+    await store.addCategory(name, null)
+  } catch (e) {
+    console.error('创建分类失败:', e)
+    alert('创建分类失败: ' + (e instanceof Error ? e.message : String(e)))
+  }
+}
+
+async function createDocument() {
+  if (store.selectedCategoryId) {
+    await store.addDocument(store.selectedCategoryId, '无标题')
+  }
+}
+
+async function saveCurrentDoc() {
+  if (store.currentDoc) {
+    await store.saveDocument(store.currentDoc.id, {
+      title: docTitle.value,
+      content: editorContent.value
+    })
+  }
+}
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+watch(editorContent, () => {
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(saveCurrentDoc, 2000)
+})
+
+watch(() => store.currentDoc, (doc) => {
+  // 仅同步标题；内容由 selectDocument → pendingContent → handleEditorLoad 注入
+  if (doc) {
+    docTitle.value = doc.title
+  }
+})
+
+onMounted(async () => {
+  await Promise.all([
+    store.loadCategories(),
+    store.loadDocuments()
+  ])
+
+  // 默认展开所有根分类
+  for (const cat of store.treeData) {
+    expandedKeys.value.add(cat.id)
+  }
+})
+</script>
+
+<template>
+  <div class="kb-root">
+    <!-- 左侧边栏 -->
+    <aside class="kb-sidebar">
+      <div class="sidebar-header">
+        <div class="sidebar-title">
+          <span>📂</span>
+          <span>知识</span>
+        </div>
+        <a-tooltip title="新建文档">
+          <button
+            class="icon-btn"
+            :disabled="!store.selectedCategoryId"
+            @click="createDocument"
+          >
+            <FileAddOutlined />
+          </button>
+        </a-tooltip>
+      </div>
+
+      <div class="search-box">
+        <SearchOutlined class="search-icon" />
+        <input
+          v-model="searchKeyword"
+          class="search-input"
+          placeholder="搜索文档..."
+        />
+        <button v-if="searchKeyword" class="search-clear" @click="searchKeyword = ''">×</button>
+      </div>
+
+      <div class="tree-container">
+        <template v-if="isSearching">
+          <div class="search-results">
+            <p class="search-count">{{ filteredDocs.length }} 个结果</p>
+            <div
+              v-for="doc in filteredDocs"
+              :key="doc.id"
+              class="search-item"
+              :class="{ active: store.currentDoc?.id === doc.id }"
+              @click="selectDocument(doc)"
+            >
+              <FileOutlined class="search-item-icon" />
+              <div class="search-item-info">
+                <p class="search-item-title">{{ doc.title }}</p>
+              </div>
+            </div>
+            <div v-if="filteredDocs.length === 0" class="search-empty">
+              无匹配文档
+            </div>
+          </div>
+        </template>
+
+        <template v-else>
+          <!-- Level 1: 根分类 -->
+          <template v-for="root in store.treeData" :key="root.id">
+            <div
+              class="tree-item cat-item"
+              :class="{ active: store.selectedCategoryId === root.id }"
+              @click="handleCategoryClick(root)"
+              @contextmenu="showContextMenu($event, root, 'category')"
+            >
+              <span
+                v-if="hasContent(root)"
+                class="expand-toggle"
+                :class="{ collapsed: !isExpanded(root.id) }"
+              >▸</span>
+              <span v-else class="expand-toggle leaf"></span>
+              <FolderOutlined class="tree-icon" />
+              <span class="tree-label">{{ root.name }}</span>
+              <span class="tree-count" v-if="root.docs.length > 0">{{ root.docs.length }}</span>
+            </div>
+
+            <!-- Level 1 展开内容：子分类 + 文档 -->
+            <template v-if="isExpanded(root.id)">
+              <!-- Level 2: 子分类 -->
+              <template v-for="child in root.children" :key="child.id">
+                <div
+                  class="tree-item cat-item level-2"
+                  :class="{ active: store.selectedCategoryId === child.id }"
+                  @click="handleCategoryClick(child)"
+                  @contextmenu="showContextMenu($event, child, 'category')"
+                >
+                  <span
+                    v-if="hasContent(child)"
+                    class="expand-toggle"
+                    :class="{ collapsed: !isExpanded(child.id) }"
+                  >▸</span>
+                  <span v-else class="expand-toggle leaf"></span>
+                  <FolderOutlined class="tree-icon" />
+                  <span class="tree-label">{{ child.name }}</span>
+                  <span class="tree-count" v-if="child.docs.length > 0">{{ child.docs.length }}</span>
+                </div>
+
+                <!-- Level 2 展开内容：子子分类 + 文档 -->
+                <template v-if="isExpanded(child.id)">
+                  <!-- Level 3: 子子分类 -->
+                  <template v-for="grandchild in child.children" :key="grandchild.id">
+                    <div
+                      class="tree-item cat-item level-3"
+                      :class="{ active: store.selectedCategoryId === grandchild.id }"
+                      @click="handleCategoryClick(grandchild)"
+                      @contextmenu="showContextMenu($event, grandchild, 'category')"
+                    >
+                      <span
+                        v-if="hasContent(grandchild)"
+                        class="expand-toggle"
+                        :class="{ collapsed: !isExpanded(grandchild.id) }"
+                      >▸</span>
+                      <span v-else class="expand-toggle leaf"></span>
+                      <FolderOutlined class="tree-icon" />
+                      <span class="tree-label">{{ grandchild.name }}</span>
+                      <span class="tree-count" v-if="grandchild.docs.length > 0">{{ grandchild.docs.length }}</span>
+                    </div>
+
+                    <!-- Level 3 展开内容：文档 -->
+                    <template v-if="isExpanded(grandchild.id)">
+                      <div
+                        v-for="doc in grandchild.docs"
+                        :key="doc.id"
+                        class="tree-item doc-item level-4"
+                        :class="{ active: store.currentDoc?.id === doc.id }"
+                        @click="selectDocument(doc)"
+                        @contextmenu="showContextMenu($event, doc, 'doc')"
+                      >
+                        <span class="expand-toggle leaf"></span>
+                        <FileOutlined class="tree-icon" />
+                        <span class="tree-label">{{ doc.title }}</span>
+                      </div>
+                    </template>
+                  </template>
+
+                  <!-- Level 2 的文档 -->
+                  <div
+                    v-for="doc in child.docs"
+                    :key="doc.id"
+                    class="tree-item doc-item level-3"
+                    :class="{ active: store.currentDoc?.id === doc.id }"
+                    @click="selectDocument(doc)"
+                    @contextmenu="showContextMenu($event, doc, 'doc')"
+                  >
+                    <span class="expand-toggle leaf"></span>
+                    <FileOutlined class="tree-icon" />
+                    <span class="tree-label">{{ doc.title }}</span>
+                  </div>
+                </template>
+              </template>
+
+              <!-- Level 1 的文档 -->
+              <div
+                v-for="doc in root.docs"
+                :key="doc.id"
+                class="tree-item doc-item level-2"
+                :class="{ active: store.currentDoc?.id === doc.id }"
+                @click="selectDocument(doc)"
+                @contextmenu="showContextMenu($event, doc, 'doc')"
+              >
+                <span class="expand-toggle leaf"></span>
+                <FileOutlined class="tree-icon" />
+                <span class="tree-label">{{ doc.title }}</span>
+              </div>
+            </template>
+          </template>
+        </template>
+      </div>
+
+      <div class="sidebar-footer">
+        <button class="footer-btn" @click="showNewCatModal = true">
+          新建分类
+        </button>
+        <button class="footer-btn" @click="store.loadCategories()">
+          刷新
+        </button>
+      </div>
+    </aside>
+
+    <!-- 右侧工作区 -->
+    <main class="kb-main">
+      <!-- Tab 栏 -->
+      <div class="tabs-bar">
+        <template v-if="store.openTabs.length > 0">
+          <div
+            v-for="tab in store.openTabs"
+            :key="tab.docId"
+            class="tab"
+            :class="{ active: store.activeTabId === tab.docId }"
+            @click="store.switchTab(tab.docId)"
+          >
+            <FileOutlined class="tab-icon" />
+            <span class="tab-title">{{ tab.title }}</span>
+            <span v-if="tab.modified" class="tab-dot"></span>
+            <button class="tab-close" @click.stop="store.closeTab(tab.docId)">×</button>
+          </div>
+        </template>
+        <div v-else class="tabs-empty">暂无打开的文档</div>
+      </div>
+
+      <!-- 编辑区域 -->
+      <div class="editor-layout" v-if="store.currentDoc">
+        <!-- 文档主标题输入区 -->
+        <div class="doc-header" v-if="store.activeTabId">
+          <input
+            v-model="docTitle"
+            class="doc-title"
+            placeholder="无标题"
+            @change="handleTitleChange"
+          />
+        </div>
+
+        <div class="editor-body-row">
+          <div class="editor-scroll-wrap">
+            <YuqueRichText
+              v-if="store.activeTabId"
+              :key="store.activeTabId"
+              ref="editorRef"
+              :value="editorContent"
+              :show-toolbar="true"
+              :show-toc="false"
+              :paragraph-spacing="true"
+              :default-font-size="15"
+              :upload-image="handleUploadImage"
+              scheme="text/html"
+              @change="handleEditorChange"
+              @load="handleEditorLoad"
+              @error="handleEditorError"
+            />
+          </div>
+
+          <div v-if="isEditorLoading" class="editor-loading">
+            <div class="loading-spinner"></div>
+            <span>编辑器加载中...</span>
+          </div>
+
+          <!-- 右侧大纲面板 -->
+          <aside class="outline-panel">
+            <div class="outline-header">大纲</div>
+            <div class="outline-content" ref="outlineRef">
+            <div v-if="outlineItems.length > 0" class="outline-list">
+              <div
+                v-for="(item, idx) in outlineItems"
+                :key="idx"
+                class="outline-item"
+                :class="`level-${item.level}`"
+                @click="scrollToHeading(item)"
+              >
+                {{ item.text }}
+              </div>
+            </div>
+            <div v-else class="outline-empty">暂无大纲</div>
+          </div>
+        </aside>
+      </div>
+      </div>
+
+      <!-- 空状态 -->
+      <div v-else-if="store.selectedCategory" class="empty-state">
+        <h2 class="empty-title">{{ store.selectedCategory!.name }}</h2>
+        <p class="empty-desc">该分类下暂无文档</p>
+        <a-button type="primary" @click="createDocument">
+          <template #icon><FileAddOutlined /></template>新建文档
+        </a-button>
+      </div>
+
+      <div v-else class="empty-state">
+        <div class="empty-icon">📄</div>
+        <p class="empty-text">选择左侧文档开始编辑</p>
+      </div>
+    </main>
+
+    <!-- 右键菜单 -->
+    <Teleport to="body">
+      <div
+        v-if="contextMenu.visible"
+        class="context-menu"
+        :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
+      >
+        <!-- 分类右键菜单 -->
+        <template v-if="contextMenu.type === 'category'">
+          <div class="menu-item" @click="handleMenuAction('newSibling')">
+            <FolderAddOutlined /> 新增同级目录
+          </div>
+          <div class="menu-item" @click="handleMenuAction('newSub')">
+            <FolderOutlined /> 新增子级目录
+          </div>
+          <div class="menu-item" @click="handleMenuAction('newDoc')">
+            <FileAddOutlined /> 新增文档
+          </div>
+          <div class="menu-divider"></div>
+          <div class="menu-item" @click="handleMenuAction('rename')">
+            <EditOutlined /> 重命名
+          </div>
+          <div class="menu-item danger" @click="handleMenuAction('delete')">
+            <DeleteOutlined /> 删除
+          </div>
+        </template>
+        <!-- 文档右键菜单 -->
+        <template v-else>
+          <div class="menu-item" @click="handleMenuAction('renameDoc')">
+            <EditOutlined /> 重命名
+          </div>
+          <div class="menu-item danger" @click="handleMenuAction('deleteDoc')">
+            <DeleteOutlined /> 删除
+          </div>
+        </template>
+      </div>
+    </Teleport>
+
+    <!-- 新建分类弹窗 -->
+    <a-modal
+      v-model:open="showNewCatModal"
+      title="新建分类"
+      width="360px"
+      :footer="null"
+      :destroyOnClose="true"
+    >
+      <a-input
+        v-model:value="newCatName"
+        placeholder="分类名称"
+        @pressEnter="createCategory"
+        autofocus
+        class="mb-4"
+      />
+      <div class="flex justify-end gap-2">
+        <a-button @click="showNewCatModal = false">取消</a-button>
+        <a-button type="primary" @click="createCategory">创建</a-button>
+      </div>
+    </a-modal>
+  </div>
+</template>
+
+<style scoped>
+.kb-root {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+/* 左侧边栏 */
+.kb-sidebar {
+  width: 260px;
+  flex-shrink: 0;
+  min-width: 0;
+  background: #f7f8fa;
+  border-right: 1px solid #e1e4e8;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sidebar-header {
+  padding: 10px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.sidebar-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 13px;
+  color: #2c3e50;
+}
+
+.icon-btn {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  color: #666;
+  transition: all 0.15s;
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: #f0f2f5;
+  color: #007aff;
+}
+
+.icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.search-box {
+  margin: 0 8px 8px;
+  background: #fff;
+  border: 1px solid #e1e4e8;
+  border-radius: 4px;
+  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.search-icon {
+  color: #666;
+  font-size: 12px;
+}
+
+.search-input {
+  flex: 1;
+  border: none;
+  outline: none;
+  font-size: 13px;
+  background: transparent;
+  color: #2c3e50;
+}
+
+.search-input::placeholder {
+  color: #999;
+}
+
+.search-clear {
+  border: none;
+  background: transparent;
+  color: #999;
+  cursor: pointer;
+  font-size: 16px;
+  padding: 0;
+  line-height: 1;
+}
+
+.tree-container {
+  flex: 1;
+  overflow-y: auto;
+  padding: 2px 0;
+  user-select: none;
+}
+
+.tree-item {
+  padding: 3px 8px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #3a3f45;
+  transition: background 0.12s;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  line-height: 1.5;
+  border-radius: 3px;
+  margin: 0 4px;
+}
+
+.tree-item:hover {
+  background: #eef0f3;
+}
+
+.tree-item.active {
+  background: #e6f7ff;
+  color: #007aff;
+}
+
+/* 分类节点 */
+.cat-item {
+  font-weight: 500;
+}
+
+/* 文档节点 */
+.doc-item {
+  color: #5a6068;
+  font-weight: 400;
+}
+
+.doc-item .tree-icon {
+  color: #8a9099;
+}
+
+/* 层级缩进 - 精确控制每层缩进 */
+.level-1 {
+  padding-left: 12px;
+}
+
+.level-2 {
+  padding-left: 24px;
+}
+
+.level-3 {
+  padding-left: 36px;
+}
+
+.level-4 {
+  padding-left: 48px;
+}
+
+.expand-toggle {
+  width: 12px;
+  height: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8px;
+  color: #999;
+  transition: transform 0.15s;
+  flex-shrink: 0;
+}
+
+.expand-toggle.collapsed {
+  transform: rotate(-90deg);
+}
+
+.expand-toggle.leaf {
+  visibility: hidden;
+}
+
+.tree-icon {
+  font-size: 12px;
+  flex-shrink: 0;
+  color: #6a7078;
+}
+
+.cat-item .tree-icon {
+  color: #5a8ec4;
+}
+
+.tree-label {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 文档数量标记 */
+.tree-count {
+  font-size: 10px;
+  color: #999;
+  background: #e8eaed;
+  border-radius: 8px;
+  padding: 0 5px;
+  line-height: 16px;
+  flex-shrink: 0;
+  min-width: 16px;
+  text-align: center;
+}
+
+.tree-item.active .tree-count {
+  background: #b3d9ff;
+  color: #007aff;
+}
+
+/* 搜索结果 */
+.search-results {
+  padding: 0 8px;
+}
+
+.search-count {
+  font-size: 11px;
+  color: #999;
+  margin-bottom: 4px;
+  padding: 0 4px;
+}
+
+.search-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 3px;
+  cursor: pointer;
+  margin-bottom: 1px;
+  transition: background 0.12s;
+}
+
+.search-item:hover {
+  background: #eef0f3;
+}
+
+.search-item.active {
+  background: #e6f7ff;
+}
+
+.search-item-icon {
+  font-size: 12px;
+  color: #8a9099;
+}
+
+.search-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.search-item-title {
+  font-size: 12.5px;
+  color: #3a3f45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-empty {
+  padding: 16px 12px;
+  text-align: center;
+  color: #999;
+  font-size: 12px;
+}
+
+/* 侧边栏底部 */
+.sidebar-footer {
+  padding: 8px;
+  border-top: 1px solid #e1e4e8;
+  display: flex;
+  gap: 6px;
+}
+
+.footer-btn {
+  flex: 1;
+  text-align: center;
+  padding: 4px;
+  border: 1px solid #e1e4e8;
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 11px;
+  color: #5a6068;
+  transition: all 0.15s;
+}
+
+.footer-btn:hover {
+  border-color: #007aff;
+  color: #007aff;
+}
+
+/* 右侧工作区 */
+.kb-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  width: 0;
+  overflow: hidden;
+}
+
+/* Tab 栏 */
+.tabs-bar {
+  height: 38px;
+  border-bottom: 1px solid #e1e4e8;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  background: #fcfcfc;
+  overflow-x: auto;
+  flex-shrink: 0;
+  min-width: 0;
+  width: 100%;
+}
+
+.tabs-empty {
+  color: #999;
+  font-size: 13px;
+  padding: 0 16px;
+}
+
+.tab {
+  padding: 0 14px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: #666;
+  font-size: 13px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  transition: all 0.2s;
+  flex-shrink: 0;
+}
+
+.tab:hover {
+  background: #f0f0f0;
+}
+
+.tab.active {
+  background: #fff;
+  color: #2c3e50;
+  border-color: #e1e4e8;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+  font-weight: 500;
+}
+
+.tab-icon {
+  font-size: 12px;
+}
+
+.tab-title {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #007aff;
+}
+
+.tab-close {
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  border-radius: 3px;
+  color: inherit;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  transition: all 0.15s;
+}
+
+.tab-close:hover {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+/* 编辑区域 - 基础容器 */
+.editor-layout {
+  flex: 1;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 编辑器 + 大纲 flex 行容器 */
+.editor-body-row {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+/* 编辑器滚动容器 - 外部处理纵向滚动，与 yuque 内部 ProseMirror 兼容 */
+.editor-scroll-wrap {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+/* 编辑器核心容器全宽 */
+.editor-layout :deep(.ne-editor),
+.editor-layout :deep(.ne-editor-body),
+.editor-layout :deep(.ne-editor-wrap),
+.editor-layout :deep(.ne-editor-wrap-box),
+.editor-layout :deep(.ne-editor-wrap-content),
+.editor-layout :deep(.ne-editor-outer-wrap-box) {
+  width: 100% !important;
+  max-width: none !important;
+}
+
+/* 工具栏全宽（占满右侧工作区）+ 固定顶部不随内容滚动 */
+.editor-layout :deep(.ne-ui) {
+  width: 100% !important;
+  max-width: none !important;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 100 !important;
+  background: #fff !important;
+  border-bottom: 1px solid #eef0f2;
+}
+.editor-layout :deep(.ne-ui-toolbar) {
+  width: 100% !important;
+  max-width: none !important;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+/* 隐藏"返回文档"按钮 */
+.editor-layout :deep(.ne-editor-header) {
+  display: none !important;
+}
+
+/* 内容区全宽 */
+.editor-layout :deep(.ne-editor-body) {
+  max-width: none !important;
+  width: 100% !important;
+  margin: 0 !important;
+  padding-right: 220px !important;
+  padding-bottom: 120px !important;
+  box-sizing: border-box !important;
+}
+
+/* 编辑区内容固定 750px 宽度，在可用空间内居中 */
+.editor-layout :deep(.ne-engine-wrap),
+.editor-layout :deep(.ne-engine-box),
+.editor-layout :deep(.ne-engine) {
+  max-width: 750px !important;
+  width: 750px !important;
+  margin: 0 auto !important;
+  box-sizing: border-box !important;
+}
+
+/* 内容区左右留白：40px → 30px（给更多显示区，表格自适应后不溢出） */
+.editor-layout :deep(.ne-engine) {
+  padding: 20px 30px 90px 30px !important;
+}
+
+/* 右侧大纲面板 - 绝对定位，与编辑区独立滚动 */
+.outline-panel {
+  position: absolute;
+  right: 0;
+  top: 61px; /* doc-header(~61px)，与工具栏顶部对齐 */
+  bottom: 0;
+  width: 220px;
+  border-left: 1px solid #d5d0c9;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  overflow: hidden;
+}
+
+.outline-header {
+  padding: 12px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2329;
+  border-bottom: 1px solid #eef0f2;
+  flex-shrink: 0;
+}
+
+.outline-content {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+
+.outline-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.outline-item {
+  padding: 2px 12px 2px 20px;
+  font-size: 12px;
+  color: #4e5969;
+  cursor: pointer;
+  transition: background 0.12s;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-left: 2px solid transparent;
+  position: relative;
+  line-height: 1.4;
+}
+
+.outline-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: transparent;
+  transition: background 0.12s;
+}
+
+.outline-item:hover {
+  background: #f2f3f5;
+  color: #165dff;
+}
+
+.outline-item:hover::before {
+  background: #165dff;
+}
+
+.outline-item.level-1 { font-size: 13px; font-weight: 600; }
+.outline-item.level-2 { padding-left: 32px; }
+.outline-item.level-2::before { left: 12px; }
+.outline-item.level-3 { padding-left: 44px; font-size: 11px; color: #86909c; }
+.outline-item.level-3::before { left: 24px; }
+.outline-item.level-4,
+.outline-item.level-5,
+.outline-item.level-6 { padding-left: 56px; font-size: 11px; color: #86909c; }
+.outline-item.level-4::before,
+.outline-item.level-5::before,
+.outline-item.level-6::before { left: 36px; }
+
+.outline-empty {
+  padding: 16px;
+  font-size: 12px;
+  color: #c9cdd4;
+  text-align: center;
+}
+
+.doc-header {
+  padding: 16px 40px 0;
+  flex-shrink: 0;
+  min-width: 0;
+  width: 100%;
+  border-bottom: 1px solid #eef0f2;
+}
+
+.doc-title {
+  width: 100%;
+  max-width: none;
+  font-size: 26px;
+  font-weight: 700;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #1f2329;
+  padding: 0 0 10px;
+  line-height: 1.3;
+  margin-bottom: 0;
+  font-family: inherit;
+}
+
+.doc-title::placeholder {
+  color: #c2c6cc;
+  font-weight: 600;
+}
+
+.editor-wrapper.is-loading .editor-loading {
+  display: flex;
+}
+
+/*
+ * 代码块 / 表格 溢出处理（基于 DOM 实测，非猜测）
+ *
+ * 实测发现 yuque-editor-core 的容器链存在宽度约束断裂：
+ *   .editor-wrapper (overflow:auto, max-width:100%) ← 外层有约束
+ *     └─ .ne-editor-wrap-content (overflow:visible, 无 max-width) ← 断裂点1
+ *       └─ .ne-engine-box (overflow:visible, 无 max-width) ← 断裂点2
+ *         └─ .ne-engine (overflow:visible, 无 max-width, white-space:break-spaces)
+ *           └─ ne-table-wrap / ne-hole[data-card=codeblock] (内容撑开)
+ *
+ * 由于中间容器全部 overflow:visible 且无 max-width，
+ * 当表格/代码块内容超出时，会"露出"到 editor-wrapper 外面，
+ * 但 scrollWidth 不会增加（visible 的特性），导致溢出无法被滚动条捕获。
+ *
+ * 修复策略：强制容器链传递宽度约束，让溢出在合适层级被滚动条捕获
+ *   1. 中间容器（wrap-content / engine-box）：max-width:100% + overflow:hidden 守卫
+ *   2. ne-engine：max-width:100% 约束宽度（保持原 overflow，避免破坏编辑器交互）
+ *   3. ne-table-wrap / ne-table-box：max-width:100% + overflow-x:auto 自身滚动
+ *   4. .ne-codeblock：max-width:100% + overflow-x:auto 自身滚动
+ */
+
+/* 中间容器守卫层 - 阻止溢出向外传播
+ * 必须同时 width:100% + max-width:100% + min-width:0，三者缺一不可：
+ *   - yuque-editor-core 在 .ne-layout-mode-fixed/adapt 下强制 .ne-editor-outer-wrap-box { min-width: 500px }
+ *   - 这会导致小屏幕下编辑区被撑破 500px，必须用 !important 覆盖
+ *   - 中间所有层（wrap-content / editor-box / wrap-box / outer-wrap-box / engine-box）都要约束
+ */
+:deep(.ne-editor-wrap-content),
+:deep(.ne-editor-box),
+:deep(.ne-editor-wrap-box),
+:deep(.ne-editor-outer-wrap-box),
+:deep(.ne-engine-box) {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+  overflow-x: hidden !important;
+}
+
+/* 编辑器根容器 - 不产生横向滚动条（宽度由上方 750px 规则控制） */
+:deep(.ne-engine) {
+  overflow-x: hidden !important;
+}
+
+/* 代码块自身处理横向滚动（仅此一层） */
+:deep(.ne-codeblock) {
+  max-width: 100% !important;
+  overflow-x: auto !important;
+  position: relative !important;
+  box-sizing: border-box !important;
+}
+
+/*
+ * 表格溢出修复（合并滚动层，只保留 ne-table-wrap 一层可滚动）
+ *
+ * 根因：doc.css 设置 ne-table-box { display: inline-block }
+ *   inline-block 具有 shrink-to-fit 特性：当内部 <table> 很宽时，
+ *   inline-block 会被撑大到与内部 table 同宽，导致外层 overflow:auto 失效。
+ *
+ * 容器层级关系：
+ *   ne-table-wrap (唯一滚动层：overflow-x:auto)
+ *     └─ ne-table-inner-wrap (pass-through：overflow-x:hidden)
+ *          └─ ne-table-box (pass-through：overflow-x:hidden, display:block 防止 inline-block 撑开)
+ *               └─ table.ne-table (宽表格)
+ */
+
+/* 唯一滚动层：ne-table-wrap */
+:deep(ne-table-wrap),
+:deep(.ne-table-wrap) {
+  max-width: 100% !important;
+  overflow-x: auto !important;
+  display: block !important;
+  position: relative !important;
+  box-sizing: border-box !important;
+}
+
+/* pass-through 层：不产生滚动条，宽度正常传递 */
+:deep(ne-table-inner-wrap),
+:deep(.ne-table-inner-wrap) {
+  max-width: 100% !important;
+  overflow-x: hidden !important;
+  display: block !important;
+  position: relative !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+}
+
+/* pass-through 层：关键——display:block 防止 inline-block 被宽 table 撑开 */
+:deep(ne-table-box),
+:deep(.ne-table-box) {
+  max-width: 100% !important;
+  overflow-x: hidden !important;
+  display: block !important;
+  position: relative !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+}
+
+/* 内部 table：width:auto 让宽度跟随内容，配合 max-width:100% 约束在内容区内
+ * 注意：不能只写 max-width:100%。表格是 table-layout:fixed + colgroup 列宽
+ * （750/列 均分），Blink 下 max-width 对 fixed 表格不产生约束；
+ * 必须同时 width:auto，表格宽度才改为跟随内容宽度，再被 max-width 压回内容区。
+ * 超出内容区的单元格内容由 ne-table-wrap 的 overflow-x:auto 兜底滚动（方案 D）。 */
+:deep(table.ne-table),
+:deep(.ne-table) {
+  max-width: 100% !important;
+  width: auto !important;
+  display: table !important;
+  box-sizing: border-box !important;
+}
+
+/* 表格：去掉所有 hover 阴影/加粗/边框变化 */
+.editor-layout :deep(.ne-table-wrap):hover,
+.editor-layout :deep(.ne-table-box):hover,
+.editor-layout :deep(th):hover,
+.editor-layout :deep(td):hover,
+.editor-layout :deep(.ne-table-cell):hover,
+.editor-layout :deep(.ne-ui-table-row-bar):hover,
+.editor-layout :deep(.ne-ui-table-row-bar-resizer):hover,
+.editor-layout :deep(.ne-ui-table-column-controller):hover,
+.editor-layout :deep(.ne-table) *:hover {
+  box-shadow: none !important;
+  border-width: inherit !important;
+  outline: none !important;
+  transform: none !important;
+}
+
+/* 编辑器内图片显示边框 */
+.editor-layout :deep(.ne-image) img,
+.editor-layout :deep(.ne-image-img),
+.editor-layout :deep(img) {
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  border: 1px solid #d5d0c9 !important;
+  border-radius: 2px !important;
+}
+
+.editor-loading {
+  position: absolute;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: #fff;
+  z-index: 10;
+  color: #666;
+  font-size: 13px;
+}
+
+.loading-spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid #f0f0f0;
+  border-top-color: #007aff;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* 空状态 */
+.empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px;
+}
+
+.empty-title {
+  font-size: 28px;
+  font-weight: 700;
+  color: #2c3e50;
+  margin-bottom: 8px;
+}
+
+.empty-desc {
+  font-size: 14px;
+  color: #666;
+  margin-bottom: 24px;
+}
+
+.empty-icon {
+  font-size: 64px;
+  margin-bottom: 16px;
+}
+
+.empty-text {
+  font-size: 14px;
+  color: #666;
+}
+
+/* 右键菜单 */
+.context-menu {
+  position: fixed;
+  background: #fff;
+  border: 1px solid #d9dce1;
+  border-radius: 6px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.12);
+  padding: 4px;
+  min-width: 150px;
+  z-index: 10000;
+  user-select: none;
+}
+
+.menu-item {
+  padding: 5px 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #3a3f45;
+  transition: background 0.12s;
+  border-radius: 4px;
+}
+
+.menu-item:hover {
+  background: #eef0f3;
+}
+
+.menu-item.danger {
+  color: #e74c3c;
+}
+
+.menu-item.danger:hover {
+  background: #fdecea;
+}
+
+.menu-divider {
+  height: 1px;
+  background: #e8eaed;
+  margin: 3px 6px;
+}
+
+/* 工具类 */
+.mb-4 {
+  margin-bottom: 16px;
+}
+
+.flex {
+  display: flex;
+}
+
+.justify-end {
+  justify-content: flex-end;
+}
+
+.gap-2 {
+  gap: 8px;
+}
+
+/* 滚动条 */
+.tree-container::-webkit-scrollbar {
+  width: 6px;
+}
+
+.tree-container::-webkit-scrollbar-thumb {
+  background: #dcdcdc;
+  border-radius: 3px;
+}
+
+.tree-container::-webkit-scrollbar-thumb:hover {
+  background: #c0c0c0;
+}
+</style>

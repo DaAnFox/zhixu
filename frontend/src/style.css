@@ -1,0 +1,139 @@
+@import "tailwindcss";
+
+/* ── Design Tokens ── */
+:root {
+  /* Brand Primary — warm terracotta amber */
+  --color-primary-50: #FFF8F1;
+  --color-primary-100: #FFECD8;
+  --color-primary-200: #FFD4AB;
+  --color-primary-300: #FFB672;
+  --color-primary-400: #FF9A3C;
+  --color-primary-500: #E8832A;
+  --color-primary-600: #CC6B1A;
+  --color-primary-700: #A85216;
+  --color-primary-800: #8B4319;
+  --color-primary-900: #733918;
+
+  /* Neutral warm gray */
+  --color-neutral-50: #FAF9F7;
+  --color-neutral-100: #F3F1EE;
+  --color-neutral-200: #E7E4DF;
+  --color-neutral-300: #D5D0C9;
+  --color-neutral-400: #B8B1A7;
+  --color-neutral-500: #9C948A;
+  --color-neutral-600: #7D756B;
+  --color-neutral-700: #645D55;
+  --color-neutral-800: #504A43;
+  --color-neutral-900: #3D3833;
+
+  /* State colors */
+  --state-success: #4A9D6E;
+  --state-warning: #D4943A;
+  --state-error: #C9534A;
+  --state-info: #5B8DB8;
+
+  /* Semantic aliases (light) */
+  --background: #FAF9F7;
+  --foreground: #3D3833;
+  --card: #FFFFFF;
+  --card-foreground: #3D3833;
+  --popover: #FFFFFF;
+  --popover-foreground: #3D3833;
+  --primary: #E8832A;
+  --primary-foreground: #FFFFFF;
+  --muted: #F3F1EE;
+  --muted-foreground: #7D756B;
+  --border: #E7E4DF;
+  --input: #E7E4DF;
+  --ring: #FFB672;
+
+  /* Radius */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-full: 9999px;
+}
+
+/* ── Global base styles ── */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+body {
+  margin: 0;
+  font-family: 'Noto Sans SC', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ── Typography Utilities ── */
+.text-display {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+.text-h1 { font-size: 22px; font-weight: 600; line-height: 1.35; letter-spacing: -0.01em; }
+.text-h2 { font-size: 18px; font-weight: 600; line-height: 1.4; }
+.text-h3 { font-size: 15px; font-weight: 600; line-height: 1.4; }
+.text-body { font-size: 14px; font-weight: 400; line-height: 1.6; }
+.text-caption { font-size: 12px; font-weight: 400; line-height: 1.5; color: var(--muted-foreground); }
+.text-code {
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* ── Scrollbar styling ── */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--color-neutral-300); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--color-neutral-400); }
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* ── SpeedTiptapEditor 工具栏自动换行 ── */
+.speed-tiptap-editor > header,
+.speed-tiptap-editor .menu-header-wrapper {
+  flex-wrap: wrap !important;
+  overflow: visible !important;
+  height: auto !important;
+  min-height: 40px !important;
+  row-gap: 4px !important;
+}
+.speed-tiptap-editor .menu-header-wrapper .ant-space {
+  flex-wrap: wrap !important;
+  row-gap: 4px !important;
+}
+.speed-tiptap-editor > header .ant-space-item {
+  flex-shrink: 0 !important;
+}
+
+/* ── 隐藏 AI 相关按钮 ── */
+.speed-tiptap-editor .menu-header-wrapper [data-command="ai"],
+.speed-tiptap-editor .ai-bubble-out-container,
+.speed-tiptap-editor .ai-bubble-menu,
+.speed-tiptap-editor .bubble-menu-wrapper [data-command="ai"] {
+  display: none !important;
+}
+
+/* ── 引用样式优化 ── */
+.speed-tiptap-editor .ProseMirror blockquote {
+  border-left: 4px solid var(--primary) !important;
+  padding-left: 16px !important;
+  margin: 12px 0 !important;
+  background: rgba(0, 0, 0, 0.02) !important;
+  padding-top: 8px !important;
+  padding-bottom: 8px !important;
+  border-radius: 0 4px 4px 0 !important;
+  color: var(--muted-foreground) !important;
+  font-style: italic !important;
+}

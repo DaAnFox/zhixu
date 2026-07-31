@@ -1,0 +1,186 @@
+package main
+
+import (
+	"path/filepath"
+	"testing"
+	"zhixu/data"
+)
+
+func TestDataLayer(t *testing.T) {
+	// Init test database (file-based to avoid modernc in-memory isolation)
+	dbPath := filepath.Join(t.TempDir(), "test.db")
+	if err := data.InitDBTest(dbPath); err != nil {
+		t.Fatalf("init test db: %v", err)
+	}
+	defer data.Close()
+
+	// ── Project CRUD ──
+	t.Run("CreateProject", func(t *testing.T) {
+		p, err := data.CreateProject("测试项目")
+		if err != nil {
+			t.Fatalf("create project: %v", err)
+		}
+		if p.Name != "测试项目" {
+			t.Errorf("expected name '测试项目', got '%s'", p.Name)
+		}
+		if p.Status != "active" {
+			t.Errorf("expected status 'active', got '%s'", p.Status)
+		}
+		if p.ID == "" {
+			t.Error("expected non-empty ID")
+		}
+	})
+
+	t.Run("ListProjects", func(t *testing.T) {
+		projects, err := data.ListProjects()
+		if err != nil {
+			t.Fatalf("list projects: %v", err)
+		}
+		if len(projects) < 1 {
+			t.Fatal("expected at least 1 project")
+		}
+	})
+
+	t.Run("UpdateProjectStatus", func(t *testing.T) {
+		projects, _ := data.ListProjects()
+		if len(projects) == 0 {
+			t.Fatal("no projects to update")
+		}
+		err := data.UpdateProjectStatus(projects[0].ID, "achieved")
+		if err != nil {
+			t.Fatalf("update status: %v", err)
+		}
+		// Reload and verify
+		updated, _ := data.ListProjects()
+		for _, p := range updated {
+			if p.ID == projects[0].ID && p.Status != "achieved" {
+				t.Errorf("expected status 'achieved', got '%s'", p.Status)
+			}
+		}
+	})
+
+	t.Run("RenameProject", func(t *testing.T) {
+		projects, _ := data.ListProjects()
+		err := data.RenameProject(projects[0].ID, "改名项目")
+		if err != nil {
+			t.Fatalf("rename project: %v", err)
+		}
+	})
+
+	// ── Task CRUD ──
+	var projectID string
+	t.Run("CreateTask", func(t *testing.T) {
+		projects, _ := data.ListProjects()
+		projectID = projects[0].ID
+
+		task, err := data.CreateTask(projectID, "测试任务")
+		if err != nil {
+			t.Fatalf("create task: %v", err)
+		}
+		if task.Name != "测试任务" {
+			t.Errorf("expected '测试任务', got '%s'", task.Name)
+		}
+		if task.Priority != "medium" {
+			t.Errorf("expected priority 'medium', got '%s'", task.Priority)
+		}
+		if task.Status != "todo" {
+			t.Errorf("expected status 'todo', got '%s'", task.Status)
+		}
+	})
+
+	t.Run("ListTasks", func(t *testing.T) {
+		tasks, err := data.ListTasks(projectID)
+		if err != nil {
+			t.Fatalf("list tasks: %v", err)
+		}
+		if len(tasks) < 1 {
+			t.Fatal("expected at least 1 task")
+		}
+		if tasks[0].FollowUps == nil {
+			t.Error("expected non-nil FollowUps")
+		}
+	})
+
+	t.Run("UpdateTask", func(t *testing.T) {
+		tasks, _ := data.ListTasks(projectID)
+		if len(tasks) == 0 {
+			t.Fatal("no tasks to update")
+		}
+		err := data.UpdateTask(tasks[0].ID, map[string]interface{}{
+			"name":     "更新后的任务",
+			"priority": "high",
+			"status":   "in_progress",
+		})
+		if err != nil {
+			t.Fatalf("update task: %v", err)
+		}
+		// Verify through fresh query
+		updated, _ := data.ListTasks(projectID)
+		for _, task := range updated {
+			if task.ID == tasks[0].ID {
+				if task.Name != "更新后的任务" {
+					t.Errorf("name mismatch: '%s'", task.Name)
+				}
+				if task.Priority != "high" {
+					t.Errorf("priority mismatch: '%s'", task.Priority)
+				}
+				if task.Status != "in_progress" {
+					t.Errorf("status mismatch: '%s'", task.Status)
+				}
+			}
+		}
+	})
+
+	// ── FollowUp CRUD ──
+	t.Run("AddFollowUp", func(t *testing.T) {
+		tasks, _ := data.ListTasks(projectID)
+		if len(tasks) == 0 {
+			t.Fatal("no tasks for follow-up")
+		}
+		f, err := data.AddFollowUp(tasks[0].ID, "2026-07-23", "测试跟进内容")
+		if err != nil {
+			t.Fatalf("add follow-up: %v", err)
+		}
+		if f.Text != "测试跟进内容" {
+			t.Errorf("expected '测试跟进内容', got '%s'", f.Text)
+		}
+		if f.Date != "2026-07-23" {
+			t.Errorf("expected date '2026-07-23', got '%s'", f.Date)
+		}
+
+		// Verify follow-up appears in task
+		updated, _ := data.ListTasks(projectID)
+		for _, task := range updated {
+			if task.ID == tasks[0].ID {
+				if len(task.FollowUps) != 1 {
+					t.Errorf("expected 1 follow-up, got %d", len(task.FollowUps))
+				}
+			}
+		}
+	})
+
+	t.Run("DeleteTask", func(t *testing.T) {
+		tasks, _ := data.ListTasks(projectID)
+		if len(tasks) == 0 {
+			t.Fatal("no tasks to delete")
+		}
+		err := data.DeleteTask(tasks[0].ID)
+		if err != nil {
+			t.Fatalf("delete task: %v", err)
+		}
+		remaining, _ := data.ListTasks(projectID)
+		for _, task := range remaining {
+			if task.ID == tasks[0].ID {
+				t.Errorf("task still exists after delete")
+			}
+		}
+	})
+
+	t.Run("DeleteProject", func(t *testing.T) {
+		projects, _ := data.ListProjects()
+		err := data.DeleteProject(projects[0].ID)
+		if err != nil {
+			t.Fatalf("delete project: %v", err)
+		}
+	})
+}

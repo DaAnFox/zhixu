@@ -1,0 +1,11 @@
+build/bin
+node_modules
+frontend/dist
+.trash/
+frontend/backups/
+frontend/*.png
+frontend/scout-*.json
+frontend/scout-*.txt
+frontend/verify-*.json
+frontend/verify-*.txt
+frontend/*-report.json
