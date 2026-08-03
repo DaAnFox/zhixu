@@ -89,9 +89,39 @@ const isEditorEmpty = ref(false)
 /** 空文档提示的左侧位置（动态对齐引擎内容左缘，随布局变化更新） */
 const emptyTipLeft = ref<number | null>(null)
 
-/** 判断编辑器内容是否为空：去除标签后无可见文本 */
-function isBlankContent(html: string): boolean {
-  return !html || html.replace(/<[^>]*>/g, '').trim() === ''
+/** 判断光标是否位于"空段落"：找到光标所在最近的块级元素，检查其可见文本是否为空 */
+function isCaretInEmptyParagraph(): boolean {
+  const sel = window.getSelection()
+  if (!sel || !sel.rangeCount) return false
+  const container = sel.getRangeAt(0).startContainer
+  const engine = document.querySelector('.ne-engine')
+  if (!engine || !engine.contains(container)) return false
+
+  // 向上找最近的块级内容元素（段落/标题/列表项等）
+  const startEl = container.nodeType === Node.ELEMENT_NODE ? container : container.parentElement
+  if (!startEl) return false
+
+  // 光标 anchor 落在引擎根容器：视为位于文档首个块
+  if (startEl === engine) {
+    const firstBlock = engine.firstElementChild
+    if (!firstBlock) return true
+    return (firstBlock.textContent || '').trim() === ''
+  }
+
+  let block = startEl.closest('ne-p, ne-h1, ne-h2, ne-h3, ne-h4, ne-h5, ne-h6, ne-li, [data-block]')
+  if (!block) {
+    // 空文档/空段落：块可能是引擎直接子元素（如 SPAN.ne-b-filler）
+    block = Array.from(engine.children).find(el => el === startEl || el.contains(startEl)) || null
+  }
+  if (!block) return false
+  return (block.textContent || '').trim() === ''
+}
+
+/** 更新空段落提示：仅当光标位于空段落时显示 */
+function updateEmptyTip() {
+  // 切换/注入未完成时不判断（避免瞬时误判）
+  if (isSwitching.value) return
+  isEditorEmpty.value = isCaretInEmptyParagraph()
 }
 
 /** 计算引擎内容区左缘，让提示文字与正文内容对齐 */
@@ -366,7 +396,7 @@ async function selectDocument(doc: any) {
 
 function handleEditorChange(value: string) {
   editorContent.value = value
-  isEditorEmpty.value = isBlankContent(value)
+  updateEmptyTip()
   store.markModified(store.activeTabId!)
   parseOutline()
 }
@@ -386,7 +416,7 @@ function tryInjectPending() {
         editorRef.value.setContent(content, 'text/html')
         editorContent.value = content
         isSwitching.value = false
-        isEditorEmpty.value = isBlankContent(content)
+        updateEmptyTip()
         setTimeout(parseOutline, 200)
 
         // 自动聚焦到第一个正文段落开头，保证工具栏快捷插入（insert-card）可用
@@ -405,6 +435,7 @@ function tryInjectPending() {
           } else {
             editorRef.value?.focusToStart()
           }
+          updateEmptyTip()
         }, 300)
       } else {
         console.error('[Editor] editorRef 未就绪，重新入队 pendingContent')
@@ -1033,6 +1064,7 @@ onUnmounted(() => {
               :upload-image="handleUploadImage"
               scheme="text/html"
               @change="handleEditorChange"
+              @selectionchange="updateEmptyTip"
               @load="handleEditorLoad"
               @error="handleEditorError"
             />
