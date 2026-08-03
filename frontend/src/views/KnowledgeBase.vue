@@ -70,6 +70,20 @@ function clearInjectTimer() {
 const isSwitching = ref(false)
 
 /**
+ * 切换序号：selectDocument / switchTabWithFlush 是异步流程，
+ * 快速连续切换时后完成的旧调用可能覆盖新文档的 pendingContent/docTitle。
+ * 每次切换递增序号，异步恢复后校验：过期结果直接丢弃。
+ */
+let switchSeq = 0
+
+/**
+ * 编辑器是否已加载（onLoad 已触发）。
+ * 竞态场景：极速切换时，目标文档内容（pendingContent）可能在编辑器 onLoad
+ * 之后才就绪——此时不能只等 onLoad 注入，需要在内容就绪后主动触发注入。
+ */
+let editorLoaded = false
+
+/**
  * Ctrl+A 键盘拦截 handler（模块级引用，跨组件重建持久）
  *
  * 历史坑：曾声明在 handleEditorLoad 内部，每次重建都是新变量 → 旧 handler 永不
@@ -107,6 +121,7 @@ function flushPendingSave() {
 async function switchTabWithFlush(docId: string) {
   flushPendingSave()
   clearInjectTimer() // 清理旧注入定时器 + 暂存内容（防止旧定时器把内容注入新组件）
+  const seq = ++switchSeq
   isSwitching.value = true
   // 重置编辑器状态并暂存目标文档内容（对齐 selectDocument 逻辑，防止内容串号）
   const doc = store.documents.find(d => d.id === docId)
@@ -118,8 +133,12 @@ async function switchTabWithFlush(docId: string) {
   if (doc && !doc.content) {
     await store.loadDocContent(docId)
   }
+  // 切换期间又有新操作则丢弃过期结果，防止串号
+  if (seq !== switchSeq) return
   const full = store.currentDoc
   pendingContent.value = full?.content || ''
+  // 若编辑器已完成加载（onLoad 早于内容就绪），主动触发注入
+  if (editorLoaded) tryInjectPending()
 }
 
 /** 包装 tab 关闭：先保存未落盘修改，清理待注入定时器，再关闭 */
@@ -285,6 +304,7 @@ function hasContent(node: any): boolean {
 
 async function selectDocument(doc: any) {
   searchKeyword.value = ''
+  const seq = ++switchSeq
 
   // 先保存当前文档的未落盘修改，再切换（防抖保存竞态修复）
   flushPendingSave()
@@ -299,10 +319,15 @@ async function selectDocument(doc: any) {
   // 同时若 doc.content 为空（ListAllKnowledgeDocuments 不返回 content），会调用 loadDocContent 加载完整内容
   await store.selectDocument(doc)
 
+  // 若期间用户又切换了其他文档，丢弃本次过期结果，防止串号
+  if (seq !== switchSeq) return
+
   // store.selectDocument 后 store.currentDoc 才是完整内容（loadDocContent 已写入）
   const fullDoc = store.currentDoc
   // 暂存待加载内容，等编辑器 onLoad 触发后（api 已就绪）主动注入
   pendingContent.value = fullDoc?.content || ''
+  // 若编辑器已完成加载（onLoad 早于内容就绪），主动触发注入
+  if (editorLoaded) tryInjectPending()
 
   docTitle.value = fullDoc?.title || doc.title
   isEditorLoading.value = true
@@ -323,33 +348,37 @@ function handleEditorChange(value: string) {
   parseOutline()
 }
 
-function handleEditorLoad() {
-  isEditorLoading.value = false
-
-  
+/** 尝试注入待加载内容（编辑器 api 就绪后由 onLoad 调用；内容就绪后由切换流程调用） */
+function tryInjectPending() {
+  if (pendingContent.value === null) return
+  const content = pendingContent.value
+  pendingContent.value = null
+  if (injectTimer) clearTimeout(injectTimer)
   // 编辑器 onLoad 触发时，yuque-editor-core 的 vue 组件内部 api 还未赋值
   // 所以不能用 editorRef.value.setContent 立即注入，需要等下一个事件循环
-  if (pendingContent.value !== null) {
-    const content = pendingContent.value
-    pendingContent.value = null
-    injectTimer = setTimeout(() => {
-      injectTimer = null
-      try {
-        if (editorRef.value && typeof editorRef.value.setContent === 'function') {
-          editorRef.value.setContent(content, 'text/html')
-          editorContent.value = content
-          isSwitching.value = false
-          setTimeout(parseOutline, 200)
-        } else {
-          console.error('[Editor] editorRef 未就绪，重新入队 pendingContent')
-          pendingContent.value = content
-        }
-      } catch (e) {
-        console.error('[Editor] 注入内容失败:', e)
+  injectTimer = setTimeout(() => {
+    injectTimer = null
+    try {
+      if (editorRef.value && typeof editorRef.value.setContent === 'function') {
+        editorRef.value.setContent(content, 'text/html')
+        editorContent.value = content
+        isSwitching.value = false
+        setTimeout(parseOutline, 200)
+      } else {
+        console.error('[Editor] editorRef 未就绪，重新入队 pendingContent')
         pendingContent.value = content
       }
-    }, 400)
-  }
+    } catch (e) {
+      console.error('[Editor] 注入内容失败:', e)
+      pendingContent.value = content
+    }
+  }, 400)
+}
+
+function handleEditorLoad() {
+  isEditorLoading.value = false
+  editorLoaded = true
+  tryInjectPending()
 
   // ── Ctrl+A 全选（capture 拦截 → 引擎 selectAll，模型同步）──
   // Delete/Backspace 不截留，交由引擎原生处理（曾用 execCommand('delete') 只改
