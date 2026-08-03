@@ -717,7 +717,7 @@ async function handleMenuAction(action: string) {
       }
     } else if (action === 'newDoc') {
       // 在当前分类下新增文档
-      await store.addDocument(node.id, '无标题')
+      await createDocument(node.id)
       expandedKeys.value.add(node.id)
     } else if (action === 'rename') {
       const newName = prompt('请输入新名称', node.name)
@@ -763,8 +763,9 @@ async function createCategory() {
   }
 }
 
-async function createDocument() {
-  if (store.selectedCategoryId) {
+async function createDocument(categoryId?: string) {
+  const targetId = categoryId || store.selectedCategoryId
+  if (targetId) {
     // 先保存当前文档的未落盘修改
     flushPendingSave()
     // 清理旧注入定时器（新建文档前防止旧内容注入新文档）
@@ -774,7 +775,7 @@ async function createDocument() {
     editorContent.value = ''
     pendingContent.value = ''
     docTitle.value = ''
-    await store.addDocument(store.selectedCategoryId, '无标题')
+    await store.addDocument(targetId, '无标题')
     isEditorLoading.value = true
   }
 }

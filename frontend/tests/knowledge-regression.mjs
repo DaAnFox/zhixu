@@ -179,6 +179,35 @@ async function main() {
   });
   check('R4 切 tab 后 insert-card enabled', r4.disabled === false, JSON.stringify(r4));
 
+  // ── R5: 右键"新增文档"必须是空白文档，且空段落显示提示 ──
+  await reset(page);
+  await openDocByTitle(page, 'Vue 3');
+  await page.waitForSelector('.ne-editor', { timeout: 15000 });
+  await page.waitForTimeout(2500);
+  const cat = page.locator('.tree-item.cat-item.level-2', { hasText: '前端' }).first();
+  const cb = await cat.boundingBox();
+  if (cb) {
+    await page.mouse.click(cb.x + cb.width / 2, cb.y + cb.height / 2, { button: 'right' });
+    await page.waitForTimeout(500);
+    const menuItem = page.locator('.context-menu .menu-item', { hasText: '新增文档' }).first();
+    const mb = await menuItem.boundingBox();
+    if (mb) {
+      await page.mouse.click(mb.x + mb.width / 2, mb.y + mb.height / 2);
+    }
+  }
+  await page.waitForTimeout(3000);
+  const r5 = await page.evaluate(() => {
+    const engine = document.querySelector('.ne-engine');
+    const tip = document.querySelector('.editor-empty-tip');
+    return {
+      engineLen: engine?.textContent?.length || 0,
+      tipVisible: tip ? getComputedStyle(tip).display !== 'none' && tip.getBoundingClientRect().width > 0 : false,
+      activeTab: Array.from(document.querySelectorAll('.tab')).find(t => t.className.includes('active'))?.querySelector('.tab-title')?.textContent || ''
+    };
+  });
+  check('R5 新建文档为空白', r5.engineLen === 0, `len=${r5.engineLen}`);
+  check('R5 新建文档空段落显示提示', r5.tipVisible, `tip=${r5.tipVisible}`);
+
   await browser.close();
   console.log(failures === 0 ? '\n全部通过' : `\n${failures} 项失败`);
   process.exit(failures === 0 ? 0 : 1);
