@@ -101,25 +101,38 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     }
   }
 
-  async function loadDocContent(docId: string) {
-    try {
-      const doc = await GetKnowledgeDocument(docId)
-      const idx = documents.value.findIndex(d => d.id === docId)
-      if (idx >= 0) {
-        documents.value[idx] = doc
-      } else {
-        documents.value.push(doc)
+  /** 进行中的文档加载（按 docId 复用，防止并发重复请求与旧数据覆盖） */
+  const inflightLoads = new Map<string, Promise<KnowledgeDoc | null>>()
+
+  function loadDocContent(docId: string): Promise<KnowledgeDoc | null> {
+    const existing = inflightLoads.get(docId)
+    if (existing) return existing
+    const p = (async () => {
+      try {
+        const doc = await GetKnowledgeDocument(docId)
+        const idx = documents.value.findIndex(d => d.id === docId)
+        if (idx >= 0) {
+          documents.value[idx] = doc
+        } else {
+          documents.value.push(doc)
+        }
+        return doc
+      } catch (e) {
+        console.error('Failed to load doc:', e)
+        return null
+      } finally {
+        inflightLoads.delete(docId)
       }
-      return doc
-    } catch (e) {
-      console.error('Failed to load doc:', e)
-      return null
-    }
+    })()
+    inflightLoads.set(docId, p)
+    return p
   }
 
   async function selectDocument(doc: KnowledgeDoc) {
     const existing = openTabs.value.find(t => t.docId === doc.id)
-    if (!existing) {
+    if (existing) {
+      existing.title = doc.title || existing.title
+    } else {
       openTabs.value.push({
         docId: doc.id,
         title: doc.title,
@@ -128,10 +141,9 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     }
     activeTabId.value = doc.id
     selectedCategoryId.value = doc.categoryId
-    
-    if (!doc.content) {
-      await loadDocContent(doc.id)
-    }
+
+    // 无条件加载完整内容：in-flight 复用避免并发重复请求，同时保证 content 最新
+    await loadDocContent(doc.id)
   }
 
   function switchTab(docId: string) {
