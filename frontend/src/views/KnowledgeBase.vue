@@ -849,7 +849,7 @@ onUnmounted(() => {
           <button
             class="icon-btn"
             :disabled="!store.selectedCategoryId"
-            @click="createDocument"
+            @click="() => createDocument()"
           >
             <FileAddOutlined />
           </button>
