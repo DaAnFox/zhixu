@@ -86,9 +86,23 @@ let editorLoaded = false
 /** 编辑器内容是否为空（用于空文档引导提示） */
 const isEditorEmpty = ref(false)
 
+/** 空文档提示的左侧位置（动态对齐引擎内容左缘，随布局变化更新） */
+const emptyTipLeft = ref<number | null>(null)
+
 /** 判断编辑器内容是否为空：去除标签后无可见文本 */
 function isBlankContent(html: string): boolean {
   return !html || html.replace(/<[^>]*>/g, '').trim() === ''
+}
+
+/** 计算引擎内容区左缘，让提示文字与正文内容对齐 */
+function updateEmptyTipLeft() {
+  const engine = document.querySelector('.ne-engine')
+  const wrap = document.querySelector('.editor-scroll-wrap')
+  const firstBlock = engine?.firstElementChild
+  if (!firstBlock || !wrap) return
+  // left 是相对 .editor-scroll-wrap（position:relative）的偏移，需减去容器视口左缘
+  const x = firstBlock.getBoundingClientRect().x - wrap.getBoundingClientRect().x
+  if (x >= 0) emptyTipLeft.value = Math.round(x)
 }
 
 /**
@@ -378,6 +392,7 @@ function tryInjectPending() {
         // 自动聚焦到第一个正文段落开头，保证工具栏快捷插入（insert-card）可用
         setTimeout(() => {
           const engine = document.querySelector('.ne-engine')
+          updateEmptyTipLeft()
           const firstP = engine?.querySelector('ne-p')
           if (firstP) {
             const range = document.createRange()
@@ -1025,9 +1040,10 @@ onUnmounted(() => {
             <div
               v-if="isEditorEmpty && !isEditorLoading"
               class="editor-empty-tip"
+              :style="emptyTipLeft !== null ? { left: emptyTipLeft + 'px' } : {}"
               @click="editorRef?.focusToStart()"
             >
-              输入 <span class="editor-empty-tip-key">/</span> 快速插入内容
+              输入 / 唤起更多
             </div>
           </div>
 
@@ -1962,35 +1978,17 @@ onUnmounted(() => {
   background: #c0c0c0;
 }
 
-/* 空文档引导提示（方案 B：保留"空段落输入 / 触发"的原生行为，用提示引导用户） */
+/* 空文档引导提示：左对齐占位文字，与正文内容左缘对齐（方案 B） */
 .editor-empty-tip {
   position: absolute;
-  top: 84px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 830px;
-  max-width: calc(100% - 80px);
-  color: #b8bfc7;
+  top: 96px;
+  color: #999;
   font-size: 15px;
+  font-weight: 400;
+  text-align: left;
   pointer-events: auto;
   cursor: text;
   user-select: none;
   z-index: 5;
-}
-
-.editor-empty-tip-key {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 20px;
-  padding: 0 6px;
-  margin: 0 2px;
-  border: 1px solid #d0d5da;
-  border-radius: 4px;
-  background: #f7f8fa;
-  color: #57606a;
-  font-family: inherit;
-  font-size: 13px;
 }
 </style>
