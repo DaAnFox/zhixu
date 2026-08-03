@@ -83,6 +83,14 @@ let switchSeq = 0
  */
 let editorLoaded = false
 
+/** 编辑器内容是否为空（用于空文档引导提示） */
+const isEditorEmpty = ref(false)
+
+/** 判断编辑器内容是否为空：去除标签后无可见文本 */
+function isBlankContent(html: string): boolean {
+  return !html || html.replace(/<[^>]*>/g, '').trim() === ''
+}
+
 /**
  * Ctrl+A 键盘拦截 handler（模块级引用，跨组件重建持久）
  *
@@ -344,6 +352,7 @@ async function selectDocument(doc: any) {
 
 function handleEditorChange(value: string) {
   editorContent.value = value
+  isEditorEmpty.value = isBlankContent(value)
   store.markModified(store.activeTabId!)
   parseOutline()
 }
@@ -363,7 +372,25 @@ function tryInjectPending() {
         editorRef.value.setContent(content, 'text/html')
         editorContent.value = content
         isSwitching.value = false
+        isEditorEmpty.value = isBlankContent(content)
         setTimeout(parseOutline, 200)
+
+        // 自动聚焦到第一个正文段落开头，保证工具栏快捷插入（insert-card）可用
+        setTimeout(() => {
+          const engine = document.querySelector('.ne-engine')
+          const firstP = engine?.querySelector('ne-p')
+          if (firstP) {
+            const range = document.createRange()
+            range.selectNodeContents(firstP)
+            range.collapse(true)
+            const sel = window.getSelection()
+            sel?.removeAllRanges()
+            sel?.addRange(range)
+            firstP.scrollIntoView({ block: 'nearest' })
+          } else {
+            editorRef.value?.focusToStart()
+          }
+        }, 300)
       } else {
         console.error('[Editor] editorRef 未就绪，重新入队 pendingContent')
         pendingContent.value = content
@@ -994,6 +1021,14 @@ onUnmounted(() => {
               @load="handleEditorLoad"
               @error="handleEditorError"
             />
+            <!-- 空文档引导：提示用户输入 / 快速插入 -->
+            <div
+              v-if="isEditorEmpty && !isEditorLoading"
+              class="editor-empty-tip"
+              @click="editorRef?.focusToStart()"
+            >
+              输入 <span class="editor-empty-tip-key">/</span> 快速插入内容
+            </div>
           </div>
 
           <div v-if="isEditorLoading" class="editor-loading">
@@ -1925,5 +1960,37 @@ onUnmounted(() => {
 
 .tree-container::-webkit-scrollbar-thumb:hover {
   background: #c0c0c0;
+}
+
+/* 空文档引导提示（方案 B：保留"空段落输入 / 触发"的原生行为，用提示引导用户） */
+.editor-empty-tip {
+  position: absolute;
+  top: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 830px;
+  max-width: calc(100% - 80px);
+  color: #b8bfc7;
+  font-size: 15px;
+  pointer-events: auto;
+  cursor: text;
+  user-select: none;
+  z-index: 5;
+}
+
+.editor-empty-tip-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  margin: 0 2px;
+  border: 1px solid #d0d5da;
+  border-radius: 4px;
+  background: #f7f8fa;
+  color: #57606a;
+  font-family: inherit;
+  font-size: 13px;
 }
 </style>
