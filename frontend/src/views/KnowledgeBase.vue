@@ -98,7 +98,9 @@ function isCaretInEmptyParagraph(): boolean {
   if (!engine || !engine.contains(container)) return false
 
   // 向上找最近的块级内容元素（段落/标题/列表项等）
-  const startEl = container.nodeType === Node.ELEMENT_NODE ? container : container.parentElement
+  const startEl: Element | null = container.nodeType === Node.ELEMENT_NODE
+    ? (container as Element)
+    : container.parentElement
   if (!startEl) return false
 
   // 光标 anchor 落在引擎根容器：视为位于文档首个块
