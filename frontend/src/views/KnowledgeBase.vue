@@ -44,6 +44,32 @@ const isEditorLoading = ref(true)
 const pendingContent = ref<string | null>(null)
 
 /**
+ * 待注入定时器句柄（修复 tab 快速切换内容串文档）
+ *
+ * 历史坑：handleEditorLoad 用 setTimeout(400ms) 注入 pendingContent，但定时器
+ * 没有归属校验——快速来回切换标签时，旧文档的定时器仍会执行，而 editorRef
+ * 已指向新组件 → 旧内容被注入新文档（"内容覆盖重复"）。
+ * 修复：切换/关闭/新建前统一 clearInjectTimer()，旧定时器不再有机会执行。
+ */
+let injectTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 清理待注入定时器与暂存内容（切换 tab / 关闭 / 新建前调用） */
+function clearInjectTimer() {
+  if (injectTimer) {
+    clearTimeout(injectTimer)
+    injectTimer = null
+  }
+  pendingContent.value = null
+}
+
+/**
+ * 切换中标志：切换文档时清空 editorContent 会触发防抖 watch，
+ * 若不屏蔽会记录"空内容快照"，随后被 flush 落盘 → 覆盖真实内容。
+ * 切换开始置 true，注入完成（或超时）后置 false。
+ */
+const isSwitching = ref(false)
+
+/**
  * Ctrl+A 键盘拦截 handler（模块级引用，跨组件重建持久）
  *
  * 历史坑：曾声明在 handleEditorLoad 内部，每次重建都是新变量 → 旧 handler 永不
@@ -77,9 +103,11 @@ function flushPendingSave() {
   }
 }
 
-/** 包装 tab 切换：先保存未落盘修改，再切文档并加载目标内容 */
+/** 包装 tab 切换：先保存未落盘修改，清理待注入定时器，再切文档并加载目标内容 */
 async function switchTabWithFlush(docId: string) {
   flushPendingSave()
+  clearInjectTimer() // 清理旧注入定时器 + 暂存内容（防止旧定时器把内容注入新组件）
+  isSwitching.value = true
   // 重置编辑器状态并暂存目标文档内容（对齐 selectDocument 逻辑，防止内容串号）
   const doc = store.documents.find(d => d.id === docId)
   editorContent.value = ''
@@ -94,9 +122,10 @@ async function switchTabWithFlush(docId: string) {
   pendingContent.value = full?.content || ''
 }
 
-/** 包装 tab 关闭：先保存未落盘修改，再关闭 */
+/** 包装 tab 关闭：先保存未落盘修改，清理待注入定时器，再关闭 */
 function closeTabWithFlush(docId: string) {
   flushPendingSave()
+  clearInjectTimer()
   store.closeTab(docId)
 }
 
@@ -259,6 +288,9 @@ async function selectDocument(doc: any) {
 
   // 先保存当前文档的未落盘修改，再切换（防抖保存竞态修复）
   flushPendingSave()
+  // 清理旧注入定时器（快速切换时防止旧内容注入新组件）
+  clearInjectTimer()
+  isSwitching.value = true
 
   // 清空 editorContent 避免新组件用旧内容初始化
   editorContent.value = ''
@@ -279,6 +311,7 @@ async function selectDocument(doc: any) {
   setTimeout(() => {
     if (isEditorLoading.value) {
       isEditorLoading.value = false
+      isSwitching.value = false
       console.warn('[Editor] loading 超时，强制关闭')
     }
   }, 8000)
@@ -299,11 +332,13 @@ function handleEditorLoad() {
   if (pendingContent.value !== null) {
     const content = pendingContent.value
     pendingContent.value = null
-    setTimeout(() => {
+    injectTimer = setTimeout(() => {
+      injectTimer = null
       try {
         if (editorRef.value && typeof editorRef.value.setContent === 'function') {
           editorRef.value.setContent(content, 'text/html')
           editorContent.value = content
+          isSwitching.value = false
           setTimeout(parseOutline, 200)
         } else {
           console.error('[Editor] editorRef 未就绪，重新入队 pendingContent')
@@ -628,6 +663,9 @@ async function createDocument() {
   if (store.selectedCategoryId) {
     // 先保存当前文档的未落盘修改
     flushPendingSave()
+    // 清理旧注入定时器（新建文档前防止旧内容注入新文档）
+    clearInjectTimer()
+    isSwitching.value = true
     // 清空编辑器状态，防止新文档组件用旧内容初始化（"新建复制一份"的根因）
     editorContent.value = ''
     pendingContent.value = ''
@@ -640,6 +678,11 @@ async function createDocument() {
 // 防抖保存：捕获触发时文档快照，切换 tab 前由 flushPendingSave 主动落盘
 watch(editorContent, () => {
   if (!store.currentDoc) return
+  // 切换中：editorContent 被主动清空，禁止记录空快照（防覆盖保存）
+  if (isSwitching.value) return
+  // 切换/注入未完成时（pendingContent 尚存）不记录空内容快照，
+  // 防止"切换瞬间清空 editorContent"把新文档覆盖为空（防抖保存竞态）
+  if (pendingContent.value !== null && !editorContent.value) return
   pendingSave = {
     docId: store.currentDoc.id,
     content: editorContent.value,
