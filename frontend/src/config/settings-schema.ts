@@ -22,11 +22,13 @@ export interface SettingItem {
   key: string
   label: string
   description?: string
-  /** 类型：switch-list 开关列表 / select 单选 */
-  type?: 'switch-list' | 'select'
+  /** 类型：switch-list 开关列表 / select 单选 / boolean 单开关 */
+  type?: 'switch-list' | 'select' | 'boolean'
   options?: SwitchOption[]
   /** select 类型的可选项 */
   selectOptions?: { value: string; label: string }[]
+  /** boolean 类型的默认值 */
+  booleanDefault?: boolean
 }
 
 export interface SettingSection {
@@ -116,6 +118,8 @@ export interface SettingsTreeNode {
   label: string
   /** 对应 settingSections 中某 item 的 key（组件/工具栏/排版等） */
   sectionKey?: string
+  /** 该节点渲染的多个设置项 key（如"编辑器"分组） */
+  items?: string[]
   /** 是否为快捷键分组 */
   shortcut?: boolean
   module?: string
@@ -144,6 +148,7 @@ export const settingsTree: { id: string; label: string; children: SettingsTreeNo
       { id: 'knowledge.slash', label: 'slash 快捷插入组件', module: 'knowledge', sectionKey: 'slashHidden' },
       { id: 'knowledge.toolbar', label: '编辑器工具栏', module: 'knowledge', sectionKey: 'toolbarHidden' },
       { id: 'knowledge.typography', label: '排版风格', module: 'knowledge', sectionKey: 'typography' },
+      { id: 'knowledge.editor', label: '编辑器', module: 'knowledge', items: ['darkMode', 'defaultFontSize', 'fullscreen', 'miniToolbar'] },
       { id: 'knowledge.shortcut', label: '快捷键', module: 'knowledge', shortcut: true },
     ],
   },
@@ -300,6 +305,17 @@ export const settingSections: SettingSection[] = [
           { value: 'relax', label: '宽松' },
         ],
       },
+      // 引擎级功能配置
+      { key: 'darkMode', label: '暗黑模式', description: '编辑器使用深色主题', type: 'boolean', booleanDefault: false },
+      {
+        key: 'defaultFontSize',
+        label: '默认字号',
+        description: '编辑器正文默认字号',
+        type: 'select',
+        selectOptions: [12, 13, 14, 15, 16, 19, 22, 24, 29, 32, 40].map(v => ({ value: String(v), label: `${v}px` })),
+      },
+      { key: 'fullscreen', label: '全屏模式', description: '启用编辑器全屏按钮', type: 'boolean', booleanDefault: false },
+      { key: 'miniToolbar', label: '迷你工具栏', description: '选中文字时显示快捷格式工具栏', type: 'boolean', booleanDefault: true },
     ],
   },
 ]

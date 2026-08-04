@@ -25,6 +25,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const values = ref<Record<string, string>>({})
   /** 快捷键配置：functionId → 键位数组（未配置的用默认键位） */
   const shortcuts = ref<Record<string, string[]>>({})
+  /** 引擎内置快捷键清单（知识模块加载后写入，设置页读取展示） */
+  const engineShortcuts = ref<any[]>([])
   let loaded = false
 
   /** 读取某设置项的隐藏列表（无则空数组） */
@@ -36,7 +38,7 @@ export const useSettingsStore = defineStore('settings', () => {
     if (loaded) return
     try {
       const keys = settingSections.flatMap(s => s.items.map(i => `${s.module}.${i.key}`))
-      const listKeys = settingSections.flatMap(s => s.items.filter(i => i.type !== 'select').map(i => `${s.module}.${i.key}`))
+      const listKeys = settingSections.flatMap(s => s.items.filter(i => i.type !== 'select' && i.type !== 'boolean').map(i => `${s.module}.${i.key}`))
       const selectKeys = keys.filter(k => !listKeys.includes(k))
       const entries = await Promise.all(listKeys.map(async k => [k, parseList(await GetSetting(k))] as const))
       hiddenLists.value = Object.fromEntries(entries)
@@ -112,6 +114,10 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  function setEngineShortcuts(list: any[]) {
+    engineShortcuts.value = list
+  }
+
   return {
     hiddenLists,
     shortcuts,
@@ -124,5 +130,7 @@ export const useSettingsStore = defineStore('settings', () => {
     keysFor,
     setShortcut,
     resetModuleShortcuts,
+    engineShortcuts,
+    setEngineShortcuts,
   }
 })

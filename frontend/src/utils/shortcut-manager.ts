@@ -17,6 +17,99 @@ export interface EngineShortcut {
   text: string
 }
 
+/** 引擎快捷键 name → 中文功能名（引擎 text 是快捷键组合，需要翻译） */
+export const engineShortcutLabels: Record<string, string> = {
+  alignmentLeft: '左对齐',
+  alignmentRight: '右对齐',
+  alignmentCenter: '居中',
+  alignmentJustify: '两端对齐',
+  bold: '加粗',
+  italic: '斜体',
+  underline: '下划线',
+  strikethrough: '删除线',
+  breakLine: '换行',
+  clearFormat: '清除格式',
+  code: '行内代码',
+  formatPainter: '格式刷',
+  paragraph: '正文',
+  h1: '标题 1',
+  h2: '标题 2',
+  h3: '标题 3',
+  h4: '标题 4',
+  h5: '标题 5',
+  h6: '标题 6',
+  undo: '撤销',
+  redo: '重做',
+  indentForTab: 'Tab 缩进',
+  outdentForTab: 'Tab 反缩进',
+  indent: '增加缩进',
+  outdent: '减少缩进',
+  newLine: '换行',
+  tab: '插入 Tab',
+  link: '插入链接',
+  unorderedList: '无序列表',
+  orderedList: '有序列表',
+  taskList: '任务列表',
+  quote: '引用',
+  save: '保存',
+  selectAll: '全选',
+  slash: '插入卡片',
+  sup: '上标',
+  sub: '下标',
+  bgColor: '背景颜色',
+  color: '字体颜色',
+  fontsizeIncrease: '字号加大',
+  fontsizeDecrease: '字号减小',
+  hr: '分割线',
+  lineHeightIncrease: '行距加大',
+  lineHeightDecrease: '行距减小',
+  openSearchPanel: '查找替换',
+}
+
+/** 引擎内置快捷键静态清单（win 键位格式），运行时枚举可覆盖刷新 */
+const ENGINE_SHORTCUT_DEFS: EngineShortcut[] = [
+  { name: 'alignmentLeft', keys: ['shift', 'ctrl', 'l'], text: '左对齐' },
+  { name: 'alignmentRight', keys: ['shift', 'ctrl', 'r'], text: '右对齐' },
+  { name: 'alignmentCenter', keys: ['shift', 'ctrl', 'c'], text: '居中' },
+  { name: 'alignmentJustify', keys: ['shift', 'ctrl', 'j'], text: '两端对齐' },
+  { name: 'bold', keys: ['ctrl', 'b'], text: '加粗' },
+  { name: 'italic', keys: ['ctrl', 'i'], text: '斜体' },
+  { name: 'underline', keys: ['ctrl', 'u'], text: '下划线' },
+  { name: 'strikethrough', keys: ['shift', 'ctrl', 'x'], text: '删除线' },
+  { name: 'clearFormat', keys: ['ctrl', '\\'], text: '清除格式' },
+  { name: 'code', keys: ['ctrl', 'e'], text: '行内代码' },
+  { name: 'formatPainter', keys: ['shift', 'ctrl', 's'], text: '格式刷' },
+  { name: 'paragraph', keys: ['alt', 'ctrl', '0'], text: '正文' },
+  { name: 'h1', keys: ['alt', 'ctrl', '1'], text: '标题 1' },
+  { name: 'h2', keys: ['alt', 'ctrl', '2'], text: '标题 2' },
+  { name: 'h3', keys: ['alt', 'ctrl', '3'], text: '标题 3' },
+  { name: 'h4', keys: ['alt', 'ctrl', '4'], text: '标题 4' },
+  { name: 'h5', keys: ['alt', 'ctrl', '5'], text: '标题 5' },
+  { name: 'h6', keys: ['alt', 'ctrl', '6'], text: '标题 6' },
+  { name: 'undo', keys: ['ctrl', 'z'], text: '撤销' },
+  { name: 'redo', keys: ['shift', 'ctrl', 'z'], text: '重做' },
+  { name: 'indent', keys: ['ctrl', ']'], text: '增加缩进' },
+  { name: 'outdent', keys: ['ctrl', '['], text: '减少缩进' },
+  { name: 'link', keys: ['ctrl', 'k'], text: '插入链接' },
+  { name: 'unorderedList', keys: ['shift', 'ctrl', '8'], text: '无序列表' },
+  { name: 'orderedList', keys: ['shift', 'ctrl', '7'], text: '有序列表' },
+  { name: 'taskList', keys: ['alt', 'ctrl', 't'], text: '任务列表' },
+  { name: 'quote', keys: ['shift', 'ctrl', 'u'], text: '引用' },
+  { name: 'save', keys: ['ctrl', 's'], text: '保存' },
+  { name: 'selectAll', keys: ['ctrl', 'a'], text: '全选' },
+  { name: 'slash', keys: ['ctrl', '/'], text: '插入卡片' },
+  { name: 'sup', keys: ['shift', 'ctrl', '.'], text: '上标' },
+  { name: 'sub', keys: ['shift', 'ctrl', ','], text: '下标' },
+  { name: 'bgColor', keys: ['alt', 'ctrl', 'h'], text: '背景颜色' },
+  { name: 'color', keys: ['alt', 'ctrl', 'c'], text: '字体颜色' },
+  { name: 'fontsizeIncrease', keys: ['alt', 'ctrl', '='], text: '字号加大' },
+  { name: 'fontsizeDecrease', keys: ['alt', 'ctrl', '-'], text: '字号减小' },
+  { name: 'hr', keys: ['alt', 'ctrl', 's'], text: '分割线' },
+  { name: 'lineHeightIncrease', keys: ['alt', 'ctrl', ']'], text: '行距加大' },
+  { name: 'lineHeightDecrease', keys: ['alt', 'ctrl', '['], text: '行距减小' },
+  { name: 'openSearchPanel', keys: ['shift', 'ctrl', 'f'], text: '查找替换' },
+]
+
 /** 应用层动作执行器：functionId → 执行函数 */
 type ActionFn = () => void
 
@@ -27,7 +120,7 @@ const appActions = new Map<string, ActionFn>()
 let currentModule: string | null = null
 let settingsStore: SettingsStore | null = null
 let getEngine: (() => any) | null = null
-let engineShortcuts: EngineShortcut[] = []
+let engineShortcuts: EngineShortcut[] = [...ENGINE_SHORTCUT_DEFS]
 let keydownBound = false
 
 /** 初始化：注入 settings store、当前模块获取函数、引擎实例获取函数 */
@@ -82,6 +175,11 @@ export function loadEngineShortcuts(svc: any): EngineShortcut[] {
 
 export function getEngineShortcuts(): EngineShortcut[] {
   return engineShortcuts
+}
+
+/** 外部注入引擎快捷键清单（知识模块加载后写入，供设置页读取/恢复） */
+export function setEngineShortcuts(list: EngineShortcut[]) {
+  engineShortcuts = list
 }
 
 /** 键位标准化：cmd→ctrl、opt→alt、字母小写；返回 win 键位数组 */

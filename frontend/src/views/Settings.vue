@@ -3,6 +3,7 @@ import {computed, onMounted, ref} from 'vue'
 import {settingSections, settingsTree} from '../config/settings-schema'
 import type {SettingsTreeNode, SwitchOption} from '../config/settings-schema'
 import {useSettingsStore} from '../stores/settings'
+import {setEngineShortcuts} from '../utils/shortcut-manager'
 import ShortcutSetting from '../components/ShortcutSetting.vue'
 
 const settings = useSettingsStore()
@@ -10,6 +11,8 @@ const selected = ref<string>('global.shortcut')
 
 onMounted(() => {
   settings.load()
+  // 恢复引擎快捷键清单（若知识模块加载过则保留）
+  if (settings.engineShortcuts.length) setEngineShortcuts(settings.engineShortcuts)
 })
 
 /** 左栏树数据（a-tree 格式） */
@@ -37,13 +40,25 @@ function onSelect(keys: any[]) {
   if (keys.length) selected.value = String(keys[0])
 }
 
-/** 根据 sectionKey 找到对应设置项 */
-const currentItem = computed(() => {
+/** 当前节点对应的设置项列表（支持 items 多设置项与 sectionKey 单项） */
+const currentItems = computed(() => {
   const node = selectedNode.value
-  if (!node?.sectionKey || !node.module) return null
+  if (!node?.module) return []
   const section = settingSections.find(s => s.module === node.module)
-  return section?.items.find(i => i.key === node.sectionKey) || null
+  if (!section) return []
+  if (node.items) return section.items.filter(i => node.items!.includes(i.key))
+  if (node.sectionKey) {
+    const item = section.items.find(i => i.key === node.sectionKey)
+    return item ? [item] : []
+  }
+  return []
 })
+
+/** boolean 设置的当前值 */
+function boolValue(module: string, key: string, def: boolean): boolean {
+  const v = settings.getValue(module, key)
+  return v === '' ? def : v === 'true'
+}
 
 function groupsOf(options: SwitchOption[]): string[] {
   const seen: string[] = []
@@ -93,48 +108,63 @@ async function setAll(module: string, key: string, options: SwitchOption[], show
         :title="selectedNode.label"
       />
 
-      <!-- 开关列表/单选设置项 -->
-      <template v-else-if="currentItem">
-        <p class="text-body font-medium mb-1">{{ currentItem.label }}</p>
-        <p v-if="currentItem.description" class="text-caption mb-2" style="color: var(--muted-foreground);">
-          {{ currentItem.description }}
-        </p>
+      <!-- 开关列表/单选/布尔设置项 -->
+      <template v-else-if="currentItems.length">
+        <div v-for="item in currentItems" :key="item.key" class="mb-6">
+          <div class="flex items-center justify-between">
+            <div>
+              <p class="text-body font-medium mb-1">{{ item.label }}</p>
+              <p v-if="item.description" class="text-caption" style="color: var(--muted-foreground);">
+                {{ item.description }}
+              </p>
+            </div>
 
-        <a-select
-          v-if="currentItem!.type === 'select'"
-          :value="settings.getValue(selectedNode!.module!, currentItem!.key) || currentItem!.selectOptions?.[0]?.value"
-          style="width: 220px;"
-          @change="(v: string) => settings.setValue(selectedNode!.module!, currentItem!.key, v)"
-        >
-          <a-select-option v-for="o in currentItem!.selectOptions" :key="o.value" :value="o.value">
-            {{ o.label }}
-          </a-select-option>
-        </a-select>
+            <!-- 布尔开关 -->
+            <a-switch
+              v-if="item.type === 'boolean'"
+              :checked="boolValue(selectedNode!.module!, item.key, item.booleanDefault ?? false)"
+              @change="(v: boolean) => settings.setValue(selectedNode!.module!, item.key, String(v))"
+            />
 
-        <template v-else>
-          <div class="mb-3 flex gap-3">
-            <a-button size="small" @click="setAll(selectedNode!.module!, currentItem!.key, currentItem!.options!, true)">全部显示</a-button>
-            <a-button size="small" @click="setAll(selectedNode!.module!, currentItem!.key, currentItem!.options!, false)">全部隐藏</a-button>
+            <!-- 单选 -->
+            <a-select
+              v-else-if="item.type === 'select'"
+              :value="settings.getValue(selectedNode!.module!, item.key) || item.selectOptions?.[0]?.value"
+              style="width: 200px;"
+              @change="(v: string) => settings.setValue(selectedNode!.module!, item.key, v)"
+            >
+              <a-select-option v-for="o in item.selectOptions" :key="o.value" :value="o.value">
+                {{ o.label }}
+              </a-select-option>
+            </a-select>
           </div>
-          <div v-for="group in groupsOf(currentItem!.options!)" :key="group" class="mb-3">
-            <p class="text-caption mb-1" style="color: var(--muted-foreground);">{{ group || '其他' }}</p>
-            <div class="flex flex-wrap gap-x-6 gap-y-2">
-              <div
-                v-for="opt in currentItem!.options!.filter(o => (o.group || '') === group)"
-                :key="opt.name"
-                class="flex items-center gap-2"
-                style="min-width: 150px;"
-              >
-                <a-switch
-                  :checked="!hiddenSet(selectedNode!.module!, currentItem!.key).has(opt.name)"
-                  size="small"
-                  @change="(v: boolean) => toggleHidden(selectedNode!.module!, currentItem!.key, opt.name, v)"
-                />
-                <span class="text-sm">{{ opt.label }}</span>
+
+          <!-- 开关列表 -->
+          <template v-if="item.type !== 'select' && item.type !== 'boolean'">
+            <div class="mb-3 flex gap-3">
+              <a-button size="small" @click="setAll(selectedNode!.module!, item.key, item.options!, true)">全部显示</a-button>
+              <a-button size="small" @click="setAll(selectedNode!.module!, item.key, item.options!, false)">全部隐藏</a-button>
+            </div>
+            <div v-for="group in groupsOf(item.options!)" :key="group" class="mb-3">
+              <p class="text-caption mb-1" style="color: var(--muted-foreground);">{{ group || '其他' }}</p>
+              <div class="flex flex-wrap gap-x-6 gap-y-2">
+                <div
+                  v-for="opt in item.options!.filter(o => (o.group || '') === group)"
+                  :key="opt.name"
+                  class="flex items-center gap-2"
+                  style="min-width: 150px;"
+                >
+                  <a-switch
+                    :checked="!hiddenSet(selectedNode!.module!, item.key).has(opt.name)"
+                    size="small"
+                    @change="(v: boolean) => toggleHidden(selectedNode!.module!, item.key, opt.name, v)"
+                  />
+                  <span class="text-sm">{{ opt.label }}</span>
+                </div>
               </div>
             </div>
-          </div>
-        </template>
+          </template>
+        </div>
       </template>
 
       <!-- 数据管理 -->

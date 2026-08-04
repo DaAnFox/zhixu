@@ -4,7 +4,7 @@ import {Modal} from 'ant-design-vue'
 import {shortcutSections} from '../config/settings-schema'
 import type {ShortcutFunction} from '../config/settings-schema'
 import {useSettingsStore} from '../stores/settings'
-import {findConflicts, getEngineShortcuts, isReserved} from '../utils/shortcut-manager'
+import {engineShortcutLabels, findConflicts, getEngineShortcuts, isReserved} from '../utils/shortcut-manager'
 
 const props = defineProps<{
   module: string
@@ -18,10 +18,20 @@ const funcs = computed<ShortcutFunction[]>(() =>
   shortcutSections.find(s => s.module === props.module)?.shortcuts ?? []
 )
 
-/** 引擎内置快捷键（仅知识模块展示在表格中） */
-const engineShortcuts = computed(() => (props.module === 'knowledge' ? getEngineShortcuts() : []))
+/** 引擎内置快捷键：优先运行时枚举（store），否则用静态清单兜底 */
+const engineShortcuts = computed(() => {
+  if (props.module !== 'knowledge') return []
+  return settings.engineShortcuts.length ? settings.engineShortcuts : getEngineShortcuts()
+})
 
 /** 键位显示格式化：['ctrl','shift','x'] → Ctrl+Shift+X */
+const keyCodeMap: Record<number, string> = {
+  187: '=', 188: ',', 189: '-', 190: '.', 219: '[', 220: '\\', 221: ']',
+}
+const namedKeys: Record<string, string> = {
+  end: 'End', enter: 'Enter', tab: 'Tab', escape: 'Esc', home: 'Home',
+  pageup: 'PageUp', pagedown: 'PageDown', delete: 'Delete', backspace: 'Backspace',
+}
 function displayKeys(keys: string[]): string {
   if (!keys.length) return ''
   return keys.map(k => {
@@ -29,7 +39,12 @@ function displayKeys(keys: string[]): string {
     if (lower === 'ctrl') return 'Ctrl'
     if (lower === 'alt') return 'Alt'
     if (lower === 'shift') return 'Shift'
-    if (/^\d+$/.test(lower)) return String.fromCharCode(Number(lower))
+    // 数字键直接显示；三位键码映射为符号
+    if (/^\d+$/.test(lower)) {
+      const code = Number(lower)
+      return code <= 9 ? lower : (keyCodeMap[code] || String.fromCharCode(code))
+    }
+    if (namedKeys[lower]) return namedKeys[lower]
     return lower.length === 1 ? lower.toUpperCase() : lower
   }).join('+')
 }
@@ -170,7 +185,7 @@ function defaultKeysOf(id: string): string[] {
           <span class="col-custom"></span>
         </div>
         <div v-for="s in engineShortcuts" :key="s.name" class="shortcut-row">
-          <span class="col-func">{{ s.text || s.name }}</span>
+          <span class="col-func">{{ engineShortcutLabels[s.name] || s.text || s.name }}</span>
           <span class="col-default shortcut-readonly">{{ displayKeys(s.keys) }}</span>
           <span class="col-custom">
             <button

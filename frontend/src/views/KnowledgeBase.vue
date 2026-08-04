@@ -28,6 +28,15 @@ const toolbarHideStyle = computed(() => {
   return rules.length ? rules.join('\n') : ''
 })
 
+/** 暗黑模式（引擎级设置） */
+const editorDarkMode = computed(() => settings.getValue('knowledge', 'darkMode') === 'true')
+
+/** 默认字号（引擎级设置，12-40） */
+const editorFontSize = computed(() => {
+  const v = Number(settings.getValue('knowledge', 'defaultFontSize'))
+  return v >= 12 && v <= 40 ? v : 15
+})
+
 /** 注入/更新隐藏工具栏按钮的样式（Vue 模板不允许 <style> 标签，用 JS 维护） */
 let toolbarHideStyleEl: HTMLStyleElement | null = null
 function applyToolbarHide() {
@@ -94,6 +103,20 @@ function applyTypography(retry = 0) {
     } catch (e) {
       console.error('setParagraphSpacing failed:', e)
     }
+  }
+}
+
+/** 应用引擎级功能开关：全屏、迷你工具栏 */
+function applyEngineOptions() {
+  const editor = (document.querySelector('.ne-editor') as any)?.editor
+  if (!editor?._option) return
+  const fs = editor._option.fullscreen?._option
+  if (fs) {
+    fs.enable = settings.getValue('knowledge', 'fullscreen') === 'true'
+  }
+  const mt = editor._option.miniToolbar?._option
+  if (mt) {
+    mt.disabledItems = settings.getValue('knowledge', 'miniToolbar') === 'false' ? ['all'] : []
   }
 }
 
@@ -602,12 +625,16 @@ function handleEditorLoad() {
   const editorEl = document.querySelector('.ne-editor') as any
   const svc = editorEl?.editor?.renderer?._$services?.IHotKeyRendererService
     || editorEl?.editor?.iRenderer?._$services?.IHotKeyRendererService
-  if (svc) loadEngineShortcuts(svc)
+  if (svc) {
+    const list = loadEngineShortcuts(svc)
+    if (list.length) settings.setEngineShortcuts(list)
+  }
   // 应用 slash 弹窗组件过滤（按设置隐藏用不到的组件）。
   // onLoad 触发时引擎实例尚未挂到 DOM，需延迟到实例就绪后设置。
   setTimeout(() => {
     applySlashFilter()
     applyTypography()
+    applyEngineOptions()
   }, 500)
   // 编辑器就绪后绑定滚动跟踪（占位符随内容滚动）
   bindScrollTracking()
@@ -1198,7 +1225,8 @@ onUnmounted(() => {
               :show-toolbar="true"
               :show-toc="false"
               :paragraph-spacing="true"
-              :default-font-size="15"
+              :dark-mode="editorDarkMode"
+              :default-font-size="editorFontSize"
               :upload-image="handleUploadImage"
               scheme="text/html"
               @change="handleEditorChange"
