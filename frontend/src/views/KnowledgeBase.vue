@@ -274,7 +274,13 @@ function fixSlashPopupPosition() {
   if (caretY === null) return
   const popH = pop.getBoundingClientRect().height
   const overlayY = overlay.getBoundingClientRect().y
-  const newTop = caretY - popH - 8 - overlayY
+  // 上方可用空间（编辑器工具栏底部到光标之间），工具栏下方内容区不可遮挡
+  const toolbar = document.querySelector<HTMLElement>('.ne-ui')
+  const toolbarBottom = toolbar ? toolbar.getBoundingClientRect().bottom : 0
+  const spaceAbove = caretY - toolbarBottom - 8
+  const newTop = spaceAbove >= popH
+    ? caretY - popH - 8 - overlayY   // 上方放得下：弹窗在 / 上方
+    : caretY + 8 - overlayY          // 上方放不下：弹窗在 / 下方（引擎 lock-to-bottom 语义）
   pop.style.top = `${newTop}px`
 }
 
@@ -1888,6 +1894,11 @@ onUnmounted(() => {
 .editor-layout :deep(.ne-ui-boundary-popover) {
   height: 420px !important;
   max-height: 420px !important;
+}
+/* slash 弹窗层级高于顶部工具栏（工具栏 sticky z-index 100），避免被遮挡 */
+.editor-layout :deep(.ne-slash-overlay),
+.editor-layout :deep(.ne-ui-boundary-popover) {
+  z-index: 200 !important;
 }
 
 /* 光标更醒目：亮蓝（块状 caret-shape 已按用户要求恢复默认细光标） */
