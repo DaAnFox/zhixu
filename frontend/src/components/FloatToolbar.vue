@@ -30,11 +30,11 @@ const TEXT_COLORS = [
 /** 高亮背景色（与快捷键色板一致；reset 表示清除背景色） */
 const BG_COLORS = [
   { label: '默认', value: '#FFFFFF', reset: true },
-  { label: '黄', value: '#FFFBE6' },
-  { label: '红', value: '#FFF1F0' },
-  { label: '绿', value: '#F6FFED' },
-  { label: '蓝', value: '#E6F7FF' },
-  { label: '粉', value: '#FFF0F6' },
+  { label: '黄', value: '#FFD666' },
+  { label: '红', value: '#FFA39E' },
+  { label: '绿', value: '#95DE64' },
+  { label: '蓝', value: '#69B1FF' },
+  { label: '粉', value: '#FF85C0' },
 ]
 
 const visible = ref(false)

@@ -972,11 +972,11 @@ onMounted(async () => {
     ['colorGreen', r => r.setColor('#5FB236')],
     ['colorBlue', r => r.setColor('#1890FF')],
     ['colorPurple', r => r.setColor('#722ED1')],
-    ['highlightYellow', r => r.setBgColor('#FFFBE6')],
-    ['highlightRed', r => r.setBgColor('#FFF1F0')],
-    ['highlightGreen', r => r.setBgColor('#F6FFED')],
-    ['highlightBlue', r => r.setBgColor('#E6F7FF')],
-    ['highlightPink', r => r.setBgColor('#FFF0F6')],
+    ['highlightYellow', r => r.setBgColor('#FFD666')],
+    ['highlightRed', r => r.setBgColor('#FFA39E')],
+    ['highlightGreen', r => r.setBgColor('#95DE64')],
+    ['highlightBlue', r => r.setBgColor('#69B1FF')],
+    ['highlightPink', r => r.setBgColor('#FF85C0')],
   ]
   for (const [id, fn] of colorActions) {
     registerAction(id, () => {
