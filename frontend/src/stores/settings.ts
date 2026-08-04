@@ -21,6 +21,8 @@ export const useSettingsStore = defineStore('settings', () => {
    * schema 驱动的通用结构：新增模块设置无需改动本 store。
    */
   const hiddenLists = ref<Record<string, string[]>>({})
+  /** 单选类设置值：`${module}.${key}` → value */
+  const values = ref<Record<string, string>>({})
   /** 快捷键配置：functionId → 键位数组（未配置的用默认键位） */
   const shortcuts = ref<Record<string, string[]>>({})
   let loaded = false
@@ -34,8 +36,12 @@ export const useSettingsStore = defineStore('settings', () => {
     if (loaded) return
     try {
       const keys = settingSections.flatMap(s => s.items.map(i => `${s.module}.${i.key}`))
-      const entries = await Promise.all(keys.map(async k => [k, parseList(await GetSetting(k))] as const))
+      const listKeys = settingSections.flatMap(s => s.items.filter(i => i.type !== 'select').map(i => `${s.module}.${i.key}`))
+      const selectKeys = keys.filter(k => !listKeys.includes(k))
+      const entries = await Promise.all(listKeys.map(async k => [k, parseList(await GetSetting(k))] as const))
       hiddenLists.value = Object.fromEntries(entries)
+      const valueEntries = await Promise.all(selectKeys.map(async k => [k, await GetSetting(k)] as const))
+      values.value = Object.fromEntries(valueEntries)
       // 快捷键配置
       const raw = await GetSetting('shortcuts')
       shortcuts.value = raw ? (() => {
@@ -58,6 +64,21 @@ export const useSettingsStore = defineStore('settings', () => {
     hiddenLists.value[`${module}.${key}`] = list
     try {
       await SetSetting(`${module}.${key}`, JSON.stringify(list))
+    } catch (e) {
+      console.error(`Failed to save setting ${module}.${key}:`, e)
+    }
+  }
+
+  /** 读取单选设置值（未配置返回空） */
+  function getValue(module: string, key: string): string {
+    return values.value[`${module}.${key}`] || ''
+  }
+
+  /** 写入单选设置值并持久化 */
+  async function setValue(module: string, key: string, value: string) {
+    values.value[`${module}.${key}`] = value
+    try {
+      await SetSetting(`${module}.${key}`, value)
     } catch (e) {
       console.error(`Failed to save setting ${module}.${key}:`, e)
     }
@@ -94,7 +115,10 @@ export const useSettingsStore = defineStore('settings', () => {
   return {
     hiddenLists,
     shortcuts,
+    values,
     listFor,
+    getValue,
+    setValue,
     load,
     setHidden,
     keysFor,

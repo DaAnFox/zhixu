@@ -12,25 +12,18 @@ const props = defineProps<{
 }>()
 
 const settings = useSettingsStore()
+
+/** 应用层功能（含预留位） */
 const funcs = computed<ShortcutFunction[]>(() =>
   shortcutSections.find(s => s.module === props.module)?.shortcuts ?? []
 )
 
-/** 预留功能位（无默认键，供"新增快捷键"绑定） */
-const reservedFuncs: ShortcutFunction[] = [
-  { id: 'knowledgeNewDoc', label: '知识：新建文档', defaultKeys: [], scope: 'module', module: 'knowledge' },
-  { id: 'knowledgeSaveDoc', label: '知识：保存文档', defaultKeys: [], scope: 'module', module: 'knowledge' },
-  { id: 'todoNew', label: 'TODO：新建（预留）', defaultKeys: [], scope: 'module', module: 'todo' },
-  { id: 'todoSave', label: 'TODO：保存（预留）', defaultKeys: [], scope: 'module', module: 'todo' },
-  { id: 'diaryNew', label: '日志：新建（预留）', defaultKeys: [], scope: 'module', module: 'diary' },
-  { id: 'diarySave', label: '日志：保存（预留）', defaultKeys: [], scope: 'module', module: 'diary' },
-]
-
-const moduleReserved = computed(() => reservedFuncs.filter(f => f.module === props.module))
+/** 引擎内置快捷键（仅知识模块展示在表格中） */
+const engineShortcuts = computed(() => (props.module === 'knowledge' ? getEngineShortcuts() : []))
 
 /** 键位显示格式化：['ctrl','shift','x'] → Ctrl+Shift+X */
 function displayKeys(keys: string[]): string {
-  if (!keys.length) return '未设置'
+  if (!keys.length) return ''
   return keys.map(k => {
     const lower = k.toLowerCase()
     if (lower === 'ctrl') return 'Ctrl'
@@ -41,16 +34,13 @@ function displayKeys(keys: string[]): string {
   }).join('+')
 }
 
-/** 录制状态 */
 const recordingId = ref<string | null>(null)
-const recordingKeys = ref<string[]>([])
 const recordLabel = ref('')
 const recordFromEngine = ref(false)
 
-function startRecord(f: ShortcutFunction, fromEngine = false) {
-  recordingId.value = f.id
-  recordingKeys.value = [...(settings.keysFor(f.id))]
-  recordLabel.value = f.label
+function startRecord(id: string, label: string, fromEngine = false) {
+  recordingId.value = id
+  recordLabel.value = label
   recordFromEngine.value = fromEngine
 }
 
@@ -64,23 +54,21 @@ function onRecordKeydown(e: KeyboardEvent) {
     return
   }
   if (key === 'backspace' || key === 'delete') {
-    recordingKeys.value = []
+    // 清除自定义键位（恢复默认）
+    settings.setShortcut(recordingId.value, [])
+    stopRecord()
     return
   }
-  // 忽略纯修饰键
   if (['ctrl', 'alt', 'shift', 'meta'].includes(key)) return
   const mods: string[] = []
   if (e.ctrlKey) mods.push('ctrl')
   if (e.altKey) mods.push('alt')
   if (e.shiftKey) mods.push('shift')
-  const next = [...mods, key]
-  // 必须至少一个修饰键（避免误触发）
   if (mods.length === 0) return
-  recordingKeys.value = next
-  commitRecord(next)
+  commit([...mods, key])
 }
 
-function commitRecord(keys: string[]) {
+function commit(keys: string[]) {
   const id = recordingId.value
   if (!id) return
   const fromEngine = recordFromEngine.value
@@ -103,9 +91,8 @@ function commitRecord(keys: string[]) {
   save(id, keys, fromEngine)
 }
 
-async function save(id: string, keys: string[], fromEngine: boolean) {
+function save(id: string, keys: string[], fromEngine: boolean) {
   if (fromEngine) {
-    // 引擎快捷键：二次确认
     Modal.confirm({
       title: '修改编辑器内置快捷键',
       content: '该快捷键为编辑器内置功能，修改后原键位将失效。是否继续？',
@@ -114,107 +101,132 @@ async function save(id: string, keys: string[], fromEngine: boolean) {
       onOk: () => settings.setShortcut(id, keys),
     })
   } else {
-    await settings.setShortcut(id, keys)
+    settings.setShortcut(id, keys)
   }
 }
 
 function stopRecord() {
   recordingId.value = null
-  recordingKeys.value = []
+  recordLabel.value = ''
 }
 
 window.addEventListener('keydown', onRecordKeydown, true)
 onBeforeUnmount(() => window.removeEventListener('keydown', onRecordKeydown, true))
 
-/** 恢复默认 */
+/** 恢复默认：清除该模块全部自定义键位 */
 async function resetModule() {
-  await settings.resetModuleShortcuts(props.module)
-  for (const r of moduleReserved.value) {
-    await settings.setShortcut(r.id, [])
+  const ids = [
+    ...funcs.value.map(f => f.id),
+    ...engineShortcuts.value.map(s => 'engine.' + s.name),
+  ]
+  for (const id of ids) {
+    await settings.setShortcut(id, [])
   }
 }
 
-/** 引擎快捷键（知识模块） */
-const engineShortcuts = computed(() => (props.module === 'knowledge' ? getEngineShortcuts() : []))
-const showEngine = computed(() => props.module === 'knowledge' && engineShortcuts.value.length > 0)
+/** 某功能的默认键位（引擎为枚举值，应用层为 schema 默认） */
+function defaultKeysOf(id: string): string[] {
+  const f = funcs.value.find(x => x.id === id)
+  if (f) return f.defaultKeys
+  const es = engineShortcuts.value.find(s => 'engine.' + s.name === id)
+  return es ? es.keys : []
+}
 </script>
 
 <template>
   <div class="shortcut-section">
     <div class="flex items-center gap-3 mb-3">
-      <p class="text-body font-medium mb-0">{{ title }}快捷键</p>
+      <p class="text-body font-medium mb-0">快捷键</p>
       <a-button size="small" @click="resetModule">恢复默认</a-button>
     </div>
 
-    <!-- 应用层快捷键列表 -->
-    <div
-      v-for="f in funcs"
-      :key="f.id"
-      class="flex items-center justify-between py-1.5 px-2 rounded"
-      style="border: 1px solid var(--border); margin-bottom: 6px;"
-    >
-      <span class="text-sm">{{ f.label }}</span>
-      <button
-        class="shortcut-key"
-        @click="startRecord(f)"
-        :style="recordingId === f.id ? { outline: '2px solid #E8832A' } : {}"
-      >
-        {{ recordingId === f.id ? '按下组合键…(Esc 取消, Backspace 清除)' : displayKeys(settings.keysFor(f.id)) }}
-      </button>
-    </div>
-
-    <!-- 预留功能位（新增快捷键） -->
-    <div
-      v-for="r in moduleReserved"
-      :key="r.id"
-      class="flex items-center justify-between py-1.5 px-2 rounded"
-      style="border: 1px dashed var(--border); margin-bottom: 6px; opacity: 0.85;"
-    >
-      <span class="text-sm">{{ r.label }}</span>
-      <button
-        class="shortcut-key"
-        @click="startRecord(r)"
-        :style="recordingId === r.id ? { outline: '2px solid #E8832A' } : {}"
-      >
-        {{ recordingId === r.id ? '按下组合键…' : displayKeys(settings.keysFor(r.id)) }}
-      </button>
-    </div>
-
-    <!-- 引擎内置快捷键（知识模块，可修改，二次确认） -->
-    <template v-if="showEngine">
-      <p class="text-caption mt-3 mb-1" style="color: var(--muted-foreground);">
-        编辑器内置快捷键（修改需二次确认）
-      </p>
-      <div
-        v-for="s in engineShortcuts"
-        :key="s.name"
-        class="flex items-center justify-between py-1.5 px-2 rounded"
-        style="border: 1px solid var(--border); margin-bottom: 4px;"
-      >
-        <span class="text-sm">{{ s.text || s.name }}</span>
-        <button
-          class="shortcut-key"
-          @click="startRecord({ id: 'engine.' + s.name, label: s.text || s.name, defaultKeys: s.keys, scope: 'module', module: 'knowledge' }, true)"
-          :style="recordingId === 'engine.' + s.name ? { outline: '2px solid #E8832A' } : {}"
-        >
-          {{ recordingId === 'engine.' + s.name ? '按下组合键…' : displayKeys(settings.keysFor('engine.' + s.name)) }}
-        </button>
+    <div class="shortcut-table">
+      <div class="shortcut-row shortcut-head">
+        <span class="col-func">功能</span>
+        <span class="col-default">默认快捷键</span>
+        <span class="col-custom">自定义快捷键</span>
       </div>
-    </template>
-    <p
-      v-else-if="props.module === 'knowledge'"
-      class="text-caption mt-3"
-      style="color: var(--muted-foreground);"
-    >
-      编辑器内置快捷键将在打开知识模块文档后加载
-    </p>
+
+      <!-- 应用层功能 -->
+      <div v-for="f in funcs" :key="f.id" class="shortcut-row">
+        <span class="col-func">{{ f.label }}</span>
+        <span class="col-default shortcut-readonly">{{ displayKeys(f.defaultKeys) || '—' }}</span>
+        <span class="col-custom">
+          <button
+            class="shortcut-key"
+            :class="{ recording: recordingId === f.id }"
+            @click="startRecord(f.id, f.label)"
+          >
+            {{ recordingId === f.id ? '按下组合键…(Esc 取消, Backspace 清除)' : (settings.shortcuts[f.id]?.length ? displayKeys(settings.shortcuts[f.id]) : '未设置') }}
+          </button>
+        </span>
+      </div>
+
+      <!-- 引擎内置快捷键（知识模块） -->
+      <template v-if="props.module === 'knowledge'">
+        <div v-if="engineShortcuts.length === 0" class="shortcut-row">
+          <span class="col-func">编辑器内置快捷键将在打开知识模块文档后加载</span>
+          <span class="col-default"></span>
+          <span class="col-custom"></span>
+        </div>
+        <div v-for="s in engineShortcuts" :key="s.name" class="shortcut-row">
+          <span class="col-func">{{ s.text || s.name }}</span>
+          <span class="col-default shortcut-readonly">{{ displayKeys(s.keys) }}</span>
+          <span class="col-custom">
+            <button
+              class="shortcut-key"
+              :class="{ recording: recordingId === 'engine.' + s.name }"
+              @click="startRecord('engine.' + s.name, s.text || s.name, true)"
+            >
+              {{ recordingId === 'engine.' + s.name ? '按下组合键…' : (settings.shortcuts['engine.' + s.name]?.length ? displayKeys(settings.shortcuts['engine.' + s.name]) : '未设置') }}
+            </button>
+          </span>
+        </div>
+      </template>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.shortcut-table {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.shortcut-row:last-child {
+  border-bottom: none;
+}
+.shortcut-head {
+  background: #faf9f7;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.col-func {
+  flex: 1;
+  min-width: 0;
+}
+.col-default {
+  width: 160px;
+  flex-shrink: 0;
+}
+.col-custom {
+  width: 200px;
+  flex-shrink: 0;
+  text-align: right;
+}
+.shortcut-readonly {
+  color: var(--text-tertiary);
+}
 .shortcut-key {
-  min-width: 120px;
-  padding: 2px 10px;
+  min-width: 110px;
+  padding: 3px 10px;
   border: 1px solid #d0d5da;
   border-radius: 4px;
   background: #f7f8fa;
@@ -226,6 +238,10 @@ const showEngine = computed(() => props.module === 'knowledge' && engineShortcut
 }
 .shortcut-key:hover {
   border-color: #E8832A;
+  color: #E8832A;
+}
+.shortcut-key.recording {
+  outline: 2px solid #E8832A;
   color: #E8832A;
 }
 </style>

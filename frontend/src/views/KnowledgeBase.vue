@@ -69,6 +69,34 @@ function applySlashFilter() {
   }
 }
 
+/** 应用编辑器排版风格与段落间距（经典优雅/传统紧凑、默认/宽松） */
+function applyTypography(retry = 0) {
+  const editor = (document.querySelector('.ne-editor') as any)?.editor
+  const kernel = editor?.kernel
+  const svc = kernel?._$services?.ITypographyKernelService
+  if (!svc) {
+    // 编辑器内核服务可能晚于 onLoad 就绪，最多重试 3 次
+    if (retry < 3) setTimeout(() => applyTypography(retry + 1), 500)
+    return
+  }
+  const t = settings.getValue('knowledge', 'typography')
+  if (t && typeof svc.setTypography === 'function') {
+    try {
+      svc.setTypography(t)
+    } catch (e) {
+      console.error('setTypography failed:', e)
+    }
+  }
+  const ps = settings.getValue('knowledge', 'paragraphSpacing')
+  if (ps && typeof svc.setParagraphSpacing === 'function') {
+    try {
+      svc.setParagraphSpacing(ps)
+    } catch (e) {
+      console.error('setParagraphSpacing failed:', e)
+    }
+  }
+}
+
 onErrorCaptured((err) => {
   console.error('组件渲染错误:', err)
   return false
@@ -577,7 +605,10 @@ function handleEditorLoad() {
   if (svc) loadEngineShortcuts(svc)
   // 应用 slash 弹窗组件过滤（按设置隐藏用不到的组件）。
   // onLoad 触发时引擎实例尚未挂到 DOM，需延迟到实例就绪后设置。
-  setTimeout(applySlashFilter, 500)
+  setTimeout(() => {
+    applySlashFilter()
+    applyTypography()
+  }, 500)
   // 编辑器就绪后绑定滚动跟踪（占位符随内容滚动）
   bindScrollTracking()
   tryInjectPending()
@@ -874,6 +905,12 @@ watch(() => store.currentDoc, (doc) => {
     docTitle.value = doc.title
   }
 })
+
+// 排版风格设置变化时即时应用
+watch(
+  () => [settings.getValue('knowledge', 'typography'), settings.getValue('knowledge', 'paragraphSpacing')],
+  () => applyTypography()
+)
 
 onMounted(async () => {
   // 加载设置（slash 组件/工具栏显隐），完成后编辑器 onLoad 会自动应用

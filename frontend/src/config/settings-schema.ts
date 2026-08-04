@@ -22,7 +22,11 @@ export interface SettingItem {
   key: string
   label: string
   description?: string
-  options: SwitchOption[]
+  /** 类型：switch-list 开关列表 / select 单选 */
+  type?: 'switch-list' | 'select'
+  options?: SwitchOption[]
+  /** select 类型的可选项 */
+  selectOptions?: { value: string; label: string }[]
 }
 
 export interface SettingSection {
@@ -72,10 +76,79 @@ export const knowledgeShortcuts: ShortcutFunction[] = [
   { id: 'highlightPink', label: '高亮·粉色', defaultKeys: ['ctrl', 'alt', 'p'], scope: 'module', module: 'knowledge' },
 ]
 
-/** 全部应用层快捷键（按模块分组展示） */
+/** 全部应用层快捷键（按模块分组展示，含预留功能位） */
 export const shortcutSections: { module: string; title: string; shortcuts: ShortcutFunction[] }[] = [
-  { module: 'global', title: '全局', shortcuts: globalShortcuts },
-  { module: 'knowledge', title: '知识', shortcuts: knowledgeShortcuts },
+  {
+    module: 'global',
+    title: '全局',
+    shortcuts: globalShortcuts,
+  },
+  {
+    module: 'todo',
+    title: '待办',
+    shortcuts: [
+      { id: 'todoNew', label: '新建（预留）', defaultKeys: [], scope: 'module', module: 'todo' },
+      { id: 'todoSave', label: '保存（预留）', defaultKeys: [], scope: 'module', module: 'todo' },
+    ],
+  },
+  {
+    module: 'diary',
+    title: '日志',
+    shortcuts: [
+      { id: 'diaryNew', label: '新建（预留）', defaultKeys: [], scope: 'module', module: 'diary' },
+      { id: 'diarySave', label: '保存（预留）', defaultKeys: [], scope: 'module', module: 'diary' },
+    ],
+  },
+  {
+    module: 'knowledge',
+    title: '知识',
+    shortcuts: [
+      ...knowledgeShortcuts,
+      { id: 'knowledgeNewDoc', label: '新建文档（预留）', defaultKeys: [], scope: 'module', module: 'knowledge' },
+      { id: 'knowledgeSaveDoc', label: '保存文档（预留）', defaultKeys: [], scope: 'module', module: 'knowledge' },
+    ],
+  },
+]
+
+/** 设置页左侧树结构（层级参考主流软件设置：模块 → 设置分组） */
+export interface SettingsTreeNode {
+  id: string
+  label: string
+  /** 对应 settingSections 中某 item 的 key（组件/工具栏/排版等） */
+  sectionKey?: string
+  /** 是否为快捷键分组 */
+  shortcut?: boolean
+  module?: string
+}
+
+export const settingsTree: { id: string; label: string; children: SettingsTreeNode[] }[] = [
+  {
+    id: 'global',
+    label: '全局',
+    children: [{ id: 'global.shortcut', label: '快捷键', module: 'global', shortcut: true }],
+  },
+  {
+    id: 'todo',
+    label: '待办',
+    children: [{ id: 'todo.shortcut', label: '快捷键', module: 'todo', shortcut: true }],
+  },
+  {
+    id: 'diary',
+    label: '日志',
+    children: [{ id: 'diary.shortcut', label: '快捷键', module: 'diary', shortcut: true }],
+  },
+  {
+    id: 'knowledge',
+    label: '知识',
+    children: [
+      { id: 'knowledge.slash', label: 'slash 快捷插入组件', module: 'knowledge', sectionKey: 'slashHidden' },
+      { id: 'knowledge.toolbar', label: '编辑器工具栏', module: 'knowledge', sectionKey: 'toolbarHidden' },
+      { id: 'knowledge.typography', label: '排版风格', module: 'knowledge', sectionKey: 'typography' },
+      { id: 'knowledge.shortcut', label: '快捷键', module: 'knowledge', shortcut: true },
+    ],
+  },
+  { id: 'data', label: '数据管理', children: [] },
+  { id: 'about', label: '关于', children: [] },
 ]
 
 /** slash 快捷插入面板组件清单（取自引擎菜单项） */
@@ -206,6 +279,26 @@ export const settingSections: SettingSection[] = [
         label: '编辑器工具栏按钮',
         description: '控制知识模块编辑器顶部工具栏显示哪些按钮',
         options: toolbarOptions,
+      },
+      {
+        key: 'typography',
+        label: '编辑器排版风格',
+        description: '经典优雅（标题间距宽松）或传统紧凑（标题间距紧凑）',
+        type: 'select',
+        selectOptions: [
+          { value: 'classic', label: '经典优雅' },
+          { value: 'traditional', label: '传统紧凑' },
+        ],
+      },
+      {
+        key: 'paragraphSpacing',
+        label: '段落间距',
+        description: '正文段落之间的垂直间距',
+        type: 'select',
+        selectOptions: [
+          { value: 'default', label: '默认' },
+          { value: 'relax', label: '宽松' },
+        ],
       },
     ],
   },
