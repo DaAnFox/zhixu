@@ -198,12 +198,15 @@ async function main() {
   await page.waitForTimeout(3000);
   const r5 = await page.evaluate(() => {
     const engine = document.querySelector('.ne-engine');
+    const ph = document.querySelector('.editor-empty-placeholder');
     return {
       engineLen: engine?.textContent?.length || 0,
+      phVisible: ph ? getComputedStyle(ph).display !== 'none' && ph.getBoundingClientRect().width > 0 : false,
       activeTab: Array.from(document.querySelectorAll('.tab')).find(t => t.className.includes('active'))?.querySelector('.tab-title')?.textContent || ''
     };
   });
   check('R5 新建文档为空白', r5.engineLen === 0, `len=${r5.engineLen}`);
+  check('R5 新建文档空段落显示占位符', r5.phVisible, `ph=${r5.phVisible}`);
 
   await browser.close();
   console.log(failures === 0 ? '\n全部通过' : `\n${failures} 项失败`);

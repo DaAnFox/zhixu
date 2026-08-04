@@ -84,6 +84,61 @@ let switchSeq = 0
 let editorLoaded = false
 
 /**
+ * 空段落占位符（Placeholder）：光标位于空段落时显示的"输入 / 唤起更多"引导。
+ * 实现要点：
+ *  - 仅视觉层：absolute 定位的 span，pointer-events:none / user-select:none，
+ *    不拦截点击、不可选中，输入任意字符或光标离开段落即隐藏。
+ *  - 位置跟随光标所在空段落（随滚动容器滚动）。
+ */
+const showEmptyPlaceholder = ref(false)
+const placeholderLeft = ref<number | null>(null)
+const placeholderTop = ref<number | null>(null)
+
+/** 获取光标所在的块级内容元素（段落/标题/列表项等） */
+function getCaretBlock(): Element | null {
+  const sel = window.getSelection()
+  if (!sel || !sel.rangeCount) return null
+  const container = sel.getRangeAt(0).startContainer
+  const engine = document.querySelector('.ne-engine')
+  if (!engine || !engine.contains(container)) return null
+
+  const startEl: Element | null = container.nodeType === Node.ELEMENT_NODE
+    ? (container as Element)
+    : container.parentElement
+  if (!startEl) return null
+
+  // 光标 anchor 落在引擎根容器：视为位于文档首个块
+  if (startEl === engine) {
+    return engine.firstElementChild || null
+  }
+
+  let block = startEl.closest('ne-p, ne-h1, ne-h2, ne-h3, ne-h4, ne-h5, ne-h6, ne-li, [data-block]')
+  if (!block) {
+    // 空文档/空段落：块可能是引擎直接子元素（如 SPAN.ne-b-filler）
+    block = Array.from(engine.children).find(el => el === startEl || el.contains(startEl)) || null
+  }
+  return block || null
+}
+
+/** 更新占位符：仅当光标位于空段落时显示，并定位到该段落 */
+function updateEmptyPlaceholder() {
+  // 切换/注入未完成时不判断（避免瞬时误判）
+  if (isSwitching.value) return
+  const block = getCaretBlock()
+  const empty = !!block && (block.textContent || '').trim() === ''
+  showEmptyPlaceholder.value = empty
+  if (empty && block) {
+    const wrap = document.querySelector('.editor-scroll-wrap')
+    if (wrap) {
+      const br = block.getBoundingClientRect()
+      const wr = wrap.getBoundingClientRect()
+      placeholderLeft.value = Math.round(br.x - wr.x)
+      placeholderTop.value = Math.round(br.y - wr.y)
+    }
+  }
+}
+
+/**
  * Ctrl+A 键盘拦截 handler（模块级引用，跨组件重建持久）
  *
  * 历史坑：曾声明在 handleEditorLoad 内部，每次重建都是新变量 → 旧 handler 永不
@@ -344,6 +399,7 @@ async function selectDocument(doc: any) {
 
 function handleEditorChange(value: string) {
   editorContent.value = value
+  updateEmptyPlaceholder()
   store.markModified(store.activeTabId!)
   parseOutline()
 }
@@ -363,6 +419,7 @@ function tryInjectPending() {
         editorRef.value.setContent(content, 'text/html')
         editorContent.value = content
         isSwitching.value = false
+        updateEmptyPlaceholder()
         setTimeout(parseOutline, 200)
 
         // 自动聚焦到第一个正文段落开头，保证工具栏快捷插入（insert-card）可用
@@ -380,6 +437,7 @@ function tryInjectPending() {
           } else {
             editorRef.value?.focusToStart()
           }
+          updateEmptyPlaceholder()
         }, 300)
       } else {
         console.error('[Editor] editorRef 未就绪，重新入队 pendingContent')
@@ -1009,9 +1067,18 @@ onUnmounted(() => {
               :upload-image="handleUploadImage"
               scheme="text/html"
               @change="handleEditorChange"
+              @selectionchange="updateEmptyPlaceholder"
               @load="handleEditorLoad"
               @error="handleEditorError"
             />
+            <!-- 空段落占位符：仅光标位于空段落时显示，纯视觉引导不拦截输入 -->
+            <span
+              v-if="showEmptyPlaceholder && !isEditorLoading"
+              class="editor-empty-placeholder"
+              :style="placeholderLeft !== null && placeholderTop !== null
+                ? { left: placeholderLeft + 'px', top: placeholderTop + 'px' }
+                : {}"
+            >输入 / 唤起更多</span>
           </div>
 
           <div v-if="isEditorLoading" class="editor-loading">
@@ -1945,5 +2012,20 @@ onUnmounted(() => {
   background: #c0c0c0;
 }
 
-/* 空文档引导提示：左对齐占位文字，与正文内容左缘对齐（方案 B） */
+/* 空段落占位符（Placeholder）：仅视觉引导，不拦截输入、不可选中 */
+.editor-empty-placeholder {
+  position: absolute;
+  display: block;
+  height: 52px;
+  line-height: 52px;
+  padding-left: 4px;
+  color: #999;
+  font-size: 15px;
+  font-weight: 400;
+  text-align: left;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 5;
+}
 </style>
