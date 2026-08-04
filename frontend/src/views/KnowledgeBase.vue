@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, nextTick, onErrorCaptured, onUnmounted } from 'vue'
 import { useKnowledgeStore } from '../stores/knowledge'
+import { useSettingsStore } from '../stores/settings'
+import { toolbarOptions } from '../config/settings-schema'
 import { YuqueRichText } from 'yuque-editor-core/vue'
 import type { YuqueEditorRef, UploadResult } from 'yuque-editor-core/editor'
 import {
@@ -14,6 +16,57 @@ import {
 } from '@ant-design/icons-vue'
 
 const store = useKnowledgeStore()
+const settings = useSettingsStore()
+
+/** 按设置生成隐藏工具栏按钮的 CSS 规则（限定在引擎编辑器容器内） */
+const toolbarHideStyle = computed(() => {
+  const hidden = new Set(settings.listFor('knowledge', 'toolbarHidden'))
+  const rules = toolbarOptions
+    .filter(o => hidden.has(o.name))
+    .map(o => `.ne-editor ${o.cssSelector} { display: none !important; }`)
+  return rules.length ? rules.join('\n') : ''
+})
+
+/** 注入/更新隐藏工具栏按钮的样式（Vue 模板不允许 <style> 标签，用 JS 维护） */
+let toolbarHideStyleEl: HTMLStyleElement | null = null
+function applyToolbarHide() {
+  const css = toolbarHideStyle.value
+  if (!css) {
+    toolbarHideStyleEl?.remove()
+    toolbarHideStyleEl = null
+    return
+  }
+  if (!toolbarHideStyleEl) {
+    toolbarHideStyleEl = document.createElement('style')
+    toolbarHideStyleEl.dataset.toolbarHide = '1'
+    document.head.appendChild(toolbarHideStyleEl)
+  }
+  toolbarHideStyleEl.textContent = css
+}
+watch(toolbarHideStyle, applyToolbarHide)
+
+/** 为 slash 弹窗设置组件过滤钩子（读取实时隐藏清单，下次打开菜单即生效） */
+function applySlashFilter() {
+  const editor = (document.querySelector('.ne-editor') as any)?.editor
+  const sl = editor?._option?.slash
+  if (!sl) return
+  // filterOption 是原型 getter，直接赋值会被忽略；真实存储在内部 _option 上
+  const inner = (sl._option || sl) as any
+  if (typeof inner.filterOption !== 'function') return
+  inner.filterOption = (config: any) => {
+    if (!config || !Array.isArray(config.groups)) return config
+    const hidden = new Set(settings.listFor('knowledge', 'slashHidden'))
+    return {
+      ...config,
+      groups: config.groups
+        .map((g: any) => ({
+          ...g,
+          items: (g.items || []).filter((it: any) => !hidden.has(it?.name)),
+        }))
+        .filter((g: any) => (g.items || []).length > 0),
+    }
+  }
+}
 
 onErrorCaptured((err) => {
   console.error('组件渲染错误:', err)
@@ -489,6 +542,9 @@ function tryInjectPending() {
 function handleEditorLoad() {
   isEditorLoading.value = false
   editorLoaded = true
+  // 应用 slash 弹窗组件过滤（按设置隐藏用不到的组件）。
+  // onLoad 触发时引擎实例尚未挂到 DOM，需延迟到实例就绪后设置。
+  setTimeout(applySlashFilter, 500)
   // 编辑器就绪后绑定滚动跟踪（占位符随内容滚动）
   bindScrollTracking()
   tryInjectPending()
@@ -843,6 +899,10 @@ watch(() => store.currentDoc, (doc) => {
 })
 
 onMounted(async () => {
+  // 加载设置（slash 组件/工具栏显隐），完成后编辑器 onLoad 会自动应用
+  await settings.load()
+  applyToolbarHide()
+
   await Promise.all([
     store.loadCategories(),
     store.loadDocuments()

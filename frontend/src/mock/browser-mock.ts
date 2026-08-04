@@ -296,6 +296,29 @@ const mockApp = {
   AddBacklink: () => Promise.resolve(),
   ListBacklinks: () => Promise.resolve([]),
 
+  // === 设置（模拟后端 settings 表，localStorage 持久化） ===
+  GetSetting: (key: string) => {
+    try {
+      const raw = localStorage.getItem('zhixu-settings-data')
+      if (!raw) return Promise.resolve('')
+      const map = JSON.parse(raw)
+      return Promise.resolve(map[key] || '')
+    } catch {
+      return Promise.resolve('')
+    }
+  },
+  SetSetting: (key: string, value: string) => {
+    try {
+      const raw = localStorage.getItem('zhixu-settings-data')
+      const map = raw ? JSON.parse(raw) : {}
+      map[key] = value
+      localStorage.setItem('zhixu-settings-data', JSON.stringify(map))
+    } catch {
+      // 忽略存储异常
+    }
+    return Promise.resolve()
+  },
+
   // === 其他模块（返回空，避免调用崩溃） ===
   ListProjects: () => Promise.resolve([]),
   CreateProject: () => Promise.resolve({ id: uuid(), name: '', status: 'active', createdAt: new Date().toISOString(), sortOrder: 0 }),

@@ -137,6 +137,12 @@ func migrate() error {
 		PRIMARY KEY (source_doc_id, target_doc_id)
 	);
 
+	CREATE TABLE IF NOT EXISTS settings (
+		key TEXT PRIMARY KEY,
+		value TEXT NOT NULL DEFAULT '',
+		updated_at TEXT NOT NULL
+	);
+
 	CREATE INDEX IF NOT EXISTS idx_knowledge_docs_category ON knowledge_documents(category_id);
 	CREATE INDEX IF NOT EXISTS idx_backlinks_target ON backlinks(target_doc_id);
 	`

@@ -191,3 +191,13 @@ func (a *App) AddBacklink(sourceID, targetID, context string) error {
 func (a *App) ListBacklinks(targetDocID string) ([]data.Backlink, error) {
 	return data.ListBacklinks(targetDocID)
 }
+
+// ── Settings methods ──
+
+func (a *App) GetSetting(key string) (string, error) {
+	return data.GetSetting(key)
+}
+
+func (a *App) SetSetting(key, value string) error {
+	return data.SetSetting(key, value)
+}

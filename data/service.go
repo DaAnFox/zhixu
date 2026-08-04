@@ -714,3 +714,31 @@ func ListBacklinks(targetDocID string) ([]Backlink, error) {
 	}
 	return list, nil
 }
+
+// --- Settings（通用键值设置，供各模块的配置项持久化） ---
+
+// GetSetting 读取设置；不存在时返回空字符串（不报错）。
+func GetSetting(key string) (string, error) {
+	var value string
+	err := db.QueryRow("SELECT value FROM settings WHERE key = ?", key).Scan(&value)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("get setting %q: %w", key, err)
+	}
+	return value, nil
+}
+
+// SetSetting 写入或更新设置（upsert）。
+func SetSetting(key, value string) error {
+	_, err := db.Exec(
+		`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		key, value, time.Now().Format(time.RFC3339),
+	)
+	if err != nil {
+		return fmt.Errorf("set setting %q: %w", key, err)
+	}
+	return nil
+}

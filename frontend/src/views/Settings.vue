@@ -1,40 +1,97 @@
 <script lang="ts" setup>
-import {useAppStore} from '../stores/app'
+import {computed, onMounted} from 'vue'
+import {settingSections} from '../config/settings-schema'
+import type {SwitchOption} from '../config/settings-schema'
+import {useSettingsStore} from '../stores/settings'
 
-const store = useAppStore()
+const settings = useSettingsStore()
+
+onMounted(() => {
+  settings.load()
+})
+
+/** 某设置项当前隐藏的名称集合 */
+function hiddenSet(module: string, key: string): Set<string> {
+  return new Set(settings.listFor(module, key))
+}
+
+/** 切换单个选项显隐：visible=true 表示显示（从隐藏列表移除） */
+async function toggleHidden(module: string, key: string, name: string, visible: boolean) {
+  const current = settings.listFor(module, key)
+  const next = visible
+    ? current.filter(n => n !== name)
+    : [...current, name]
+  await settings.setHidden(module, key, next)
+}
+
+/** 全部显示 / 全部隐藏 */
+async function setAll(module: string, key: string, options: SwitchOption[], showAll: boolean) {
+  await settings.setHidden(module, key, showAll ? [] : options.map(o => o.name))
+}
+
+/** 提取选项分组（保持出现顺序，去重） */
+function groupsOf(options: SwitchOption[]): string[] {
+  const seen: string[] = []
+  for (const o of options) {
+    const g = o.group || ''
+    if (!seen.includes(g)) seen.push(g)
+  }
+  return seen
+}
+
+const sections = computed(() => settingSections)
 </script>
 
 <template>
-  <div class="p-6" style="max-width: 640px;">
-    <!-- Sidebar -->
-    <div class="pb-5 mb-5" style="border-bottom: 1px solid var(--border);">
-      <h2 class="text-h2 mb-4">外观设置</h2>
+  <div class="p-6" style="max-width: 760px;">
+    <!-- 按 schema 动态渲染各模块设置 -->
+    <div
+      v-for="section in sections"
+      :key="section.module"
+      class="py-5 mb-5"
+      style="border-bottom: 1px solid var(--border);"
+    >
+      <h2 class="text-h2 mb-4">{{ section.title }}</h2>
 
-      <div class="mb-4">
-        <p class="text-body font-medium mb-2">侧边栏显示模式</p>
-        <div class="flex gap-3">
-          <a-button
-            :type="!store.sidebarCollapsed ? 'primary' : 'default'"
-            ghost
-            @click="store.setSidebarCollapsed(false)"
-          >
-            <template #icon>
-              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
-            </template>
-            展开
+      <div v-for="item in section.items" :key="item.key" class="mb-5">
+        <p class="text-body font-medium mb-1">{{ item.label }}</p>
+        <p
+          v-if="item.description"
+          class="text-caption mb-2"
+          style="color: var(--muted-foreground);"
+        >
+          {{ item.description }}
+        </p>
+
+        <div class="mb-3 flex gap-3">
+          <a-button size="small" @click="setAll(section.module, item.key, item.options, true)">
+            全部显示
           </a-button>
-          <a-button
-            :type="store.sidebarCollapsed ? 'primary' : 'default'"
-            ghost
-            @click="store.setSidebarCollapsed(true)"
-          >
-            <template #icon>
-              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="9" y1="9" x2="21" y2="9"/></svg>
-            </template>
-            仅图标
+          <a-button size="small" @click="setAll(section.module, item.key, item.options, false)">
+            全部隐藏
           </a-button>
         </div>
-        <a-typography-text type="secondary" class="block mt-1 text-caption">切换后侧边栏将仅显示图标，节省屏幕空间</a-typography-text>
+
+        <div v-for="group in groupsOf(item.options)" :key="group" class="mb-3">
+          <p class="text-caption mb-1" style="color: var(--muted-foreground);">
+            {{ group || '其他' }}
+          </p>
+          <div class="flex flex-wrap gap-x-6 gap-y-2">
+            <div
+              v-for="opt in item.options.filter(o => (o.group || '') === group)"
+              :key="opt.name"
+              class="flex items-center gap-2"
+              style="min-width: 150px;"
+            >
+              <a-switch
+                :checked="!hiddenSet(section.module, item.key).has(opt.name)"
+                size="small"
+                @change="(v: boolean) => toggleHidden(section.module, item.key, opt.name, v)"
+              />
+              <span class="text-sm">{{ opt.label }}</span>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
