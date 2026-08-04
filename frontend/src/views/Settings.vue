@@ -53,6 +53,14 @@ const sections = computed(() => settingSections)
     >
       <h2 class="text-h2 mb-4">{{ section.title }}</h2>
 
+      <p
+        v-if="section.items.length === 0"
+        class="text-caption"
+        style="color: var(--muted-foreground);"
+      >
+        该模块暂无设置项
+      </p>
+
       <div v-for="item in section.items" :key="item.key" class="mb-5">
         <p class="text-body font-medium mb-1">{{ item.label }}</p>
         <p

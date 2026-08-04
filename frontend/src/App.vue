@@ -90,7 +90,7 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
            marginLeft: '50px',
          }">
       <!-- Router View -->
-      <main class="flex-1 min-h-0 flex flex-col" style="background: var(--background);">
+      <main class="flex-1 min-h-0 flex flex-col overflow-y-auto" style="background: var(--background);">
         <router-view />
       </main>
     </div>

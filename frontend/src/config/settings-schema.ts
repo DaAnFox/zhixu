@@ -131,6 +131,21 @@ export const toolbarOptions: ToolbarOption[] = [
 /** 设置页区块定义：后续新增模块（日志/TODO）设置时在此追加 */
 export const settingSections: SettingSection[] = [
   {
+    module: 'global',
+    title: '全局',
+    items: [],
+  },
+  {
+    module: 'todo',
+    title: 'TODO',
+    items: [],
+  },
+  {
+    module: 'diary',
+    title: '日志',
+    items: [],
+  },
+  {
     module: 'knowledge',
     title: '知识模块',
     items: [
