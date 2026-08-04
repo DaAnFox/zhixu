@@ -130,10 +130,13 @@ function updateEmptyPlaceholder() {
   if (empty && block) {
     const wrap = document.querySelector('.editor-scroll-wrap')
     if (wrap) {
-      const br = block.getBoundingClientRect()
       const wr = wrap.getBoundingClientRect()
-      placeholderLeft.value = Math.round(br.x - wr.x)
-      placeholderTop.value = Math.round(br.y - wr.y)
+      // 以段落内第一个文本行（filler/br）作为垂直对齐基准，
+      // 避免占位符文字相对段落整体居中而偏离光标所在行
+      const lineEl = block.querySelector('br, [class*="filler"]') || block
+      const lr = lineEl.getBoundingClientRect()
+      placeholderLeft.value = Math.round(block.getBoundingClientRect().x - wr.x)
+      placeholderTop.value = Math.round(lr.y - wr.y)
     }
   }
 }
@@ -2016,9 +2019,7 @@ onUnmounted(() => {
 .editor-empty-placeholder {
   position: absolute;
   display: block;
-  height: 52px;
-  line-height: 52px;
-  padding-left: 4px;
+  line-height: 20px;
   color: #999;
   font-size: 15px;
   font-weight: 400;
