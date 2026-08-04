@@ -240,6 +240,55 @@ function handleSlashInList(e: KeyboardEvent) {
 }
 
 /**
+ * slash 快捷插入弹窗定位修正。
+ * 背景：编辑器滚动发生在 .ne-editor-wrap 内部，但引擎按 document.body 的滚动量
+ * 计算弹窗位置（引擎 scrollNode 默认为 body），导致弹窗出现在偏离 / 符号的上方。
+ * 修复：弹窗出现时，以 / 字符的视口位置为基准重算 popover 的 top；
+ * 弹窗所在 overlay 随滚动容器同步滚动，因此只需在打开时修正一次。
+ */
+let slashPosObserver: MutationObserver | null = null
+
+function fixSlashPopupPosition() {
+  const pop = document.querySelector<HTMLElement>('.ne-ui-boundary-popover')
+  if (!pop) return
+  const overlay = pop.offsetParent
+  if (!overlay) return
+  // 定位基准：光标前的 / 字符（输入 / 后 selection 焦点可能已移入弹窗，用文本节点定位）
+  const engine = document.querySelector('.ne-engine')
+  let caretY: number | null = null
+  if (engine) {
+    const walker = document.createTreeWalker(engine, NodeFilter.SHOW_TEXT)
+    let node: Node | null
+    while ((node = walker.nextNode())) {
+      const t = node.textContent || ''
+      if (t.endsWith('/')) {
+        const range = document.createRange()
+        range.setStart(node, t.length - 1)
+        range.setEnd(node, t.length)
+        const rect = range.getBoundingClientRect()
+        caretY = rect.y + rect.height
+        break
+      }
+    }
+  }
+  if (caretY === null) return
+  const popH = pop.getBoundingClientRect().height
+  const overlayY = overlay.getBoundingClientRect().y
+  const newTop = caretY - popH - 8 - overlayY
+  pop.style.top = `${newTop}px`
+}
+
+/** 监听 slash 弹窗出现并自动修正位置（组件卸载时断开） */
+function bindSlashPopupFix() {
+  slashPosObserver = new MutationObserver(() => {
+    if (document.querySelector('.ne-ui-boundary-popover')) {
+      requestAnimationFrame(fixSlashPopupPosition)
+    }
+  })
+  slashPosObserver.observe(document.body, { childList: true, subtree: true })
+}
+
+/**
  * 防抖保存快照（修复 tab 切换竞态）
  *
  * 历史坑：saveCurrentDoc() 在定时器触发时读取【当前】store.currentDoc +
@@ -598,6 +647,8 @@ function handleEditorLoad() {
     applyTypography()
     applyEngineOptions()
   }, 500)
+  // 修正 slash 快捷插入弹窗定位（滚动容器与引擎 scrollNode 不一致的补偿）
+  bindSlashPopupFix()
   tryInjectPending()
 
   // ── 图片双击预览 ──
@@ -950,6 +1001,8 @@ onMounted(async () => {
 // 组件卸载时清理键盘监听（防止跨组件泄漏）
 onUnmounted(() => {
   document.removeEventListener('keydown', handleSlashInList)
+  slashPosObserver?.disconnect()
+  slashPosObserver = null
   ;[
     'editorSelectAll', 'editorScrollEnd',
     'colorDefault', 'colorRed', 'colorYellow', 'colorGreen', 'colorBlue', 'colorPurple',

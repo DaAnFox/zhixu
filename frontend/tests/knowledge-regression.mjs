@@ -6,6 +6,7 @@
  *   R3 空段落输入 "/" 弹出 slash 面板（方案 B 基线）
  *   R4 切 tab 后编辑器自动聚焦（insert-card 按钮 enabled）
  *   R6 列表末尾空列表项中输入 / → 自动转段落并弹出 slash 面板
+ *   R7 滚动到文档下方输入 / → slash 弹窗紧贴 / 符号
  */
 import { chromium } from 'playwright';
 
@@ -258,6 +259,69 @@ async function main() {
     };
   });
   check('R6 列表项输入 / 弹出 slash 面板', r6.slashVisible, JSON.stringify(r6));
+
+  // ── R7: 滚动到文档下方输入 / → slash 弹窗紧贴 / 符号 ──
+  await reset(page);
+  const longHtml = '<div class="lake-content">' + Array.from({ length: 30 }, (_, i) =>
+    `<p class="ne-p"><span class="ne-text">第${i + 1}段 测试内容文字用于滚动定位验证，内容足够长以便产生滚动条。</span></p>`
+  ).join('') + '</div>';
+  await page.evaluate((h) => {
+    const s = JSON.parse(localStorage.getItem('zhixu-mock-data'));
+    s.documents.push({
+      id: 'doc-long-r7', categoryId: 'cat-frontend', title: '长文档R7',
+      content: h, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+    });
+    localStorage.setItem('zhixu-mock-data', JSON.stringify(s));
+  }, longHtml);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForTimeout(800);
+  frontendExpanded = false;
+  await openDocByTitle(page, '长文档R7');
+  await page.waitForSelector('.ne-editor', { timeout: 15000 });
+  await page.waitForTimeout(2500);
+
+  // 滚动到末尾
+  await page.evaluate(() => {
+    const sc = document.querySelector('.ne-editor-wrap');
+    if (sc) sc.scrollTop = sc.scrollHeight;
+  });
+  await page.waitForTimeout(600);
+  // 点击末尾段落 → 输入 /
+  const lastP = page.locator('.ne-engine ne-p').last();
+  const lb = await lastP.boundingBox();
+  await page.mouse.click(lb.x + 60, lb.y + lb.height / 2);
+  await page.waitForTimeout(300);
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(400);
+  await page.keyboard.type('/', { delay: 50 });
+  await page.waitForTimeout(1500);
+
+  const r7 = await page.evaluate(() => {
+    const pop = document.querySelector('.ne-ui-boundary-popover, .ne-ui-search-card-menu');
+    const engine = document.querySelector('.ne-engine');
+    let slashY = null;
+    const walker = document.createTreeWalker(engine, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const t = node.textContent || '';
+      if (t.endsWith('/')) {
+        const r = document.createRange();
+        r.setStart(node, t.length - 1);
+        r.setEnd(node, t.length);
+        const rect = r.getBoundingClientRect();
+        slashY = rect.y;
+        break;
+      }
+    }
+    return {
+      pop: pop ? { y: pop.getBoundingClientRect().y, h: pop.getBoundingClientRect().height } : null,
+      slashY
+    };
+  });
+  check('R7 滚动后 slash 弹窗可见', !!r7.pop, JSON.stringify(r7));
+  check('R7 slash 弹窗紧贴 / 符号', !!r7.pop && r7.slashY !== null && r7.pop.y + r7.pop.h <= r7.slashY + 50 && r7.pop.y + r7.pop.h >= r7.slashY - 460,
+    `pop.y=${r7.pop?.y} slashY=${r7.slashY}`);
 
   await browser.close();
   console.log(failures === 0 ? '\n全部通过' : `\n${failures} 项失败`);
