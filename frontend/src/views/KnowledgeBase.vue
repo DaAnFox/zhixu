@@ -188,17 +188,6 @@ let switchSeq = 0
  */
 let editorLoaded = false
 
-/**
- * 空段落占位符（Placeholder）：光标位于空段落时显示的"输入 / 唤起更多"引导。
- * 实现要点：
- *  - 仅视觉层：absolute 定位的 span，pointer-events:none / user-select:none，
- *    不拦截点击、不可选中，输入任意字符或光标离开段落即隐藏。
- *  - 位置跟随光标所在空段落（随滚动容器滚动）。
- */
-const showEmptyPlaceholder = ref(false)
-const placeholderLeft = ref<number | null>(null)
-const placeholderTop = ref<number | null>(null)
-
 /** 获取光标所在的块级内容元素（段落/标题/列表项等） */
 function getCaretBlock(): Element | null {
   const sel = window.getSelection()
@@ -225,27 +214,6 @@ function getCaretBlock(): Element | null {
   return block || null
 }
 
-/** 更新占位符：仅当光标位于空段落时显示，并定位到该段落 */
-function updateEmptyPlaceholder() {
-  // 切换/注入未完成时不判断（避免瞬时误判）
-  if (isSwitching.value) return
-  const block = getCaretBlock()
-  const empty = !!block && (block.textContent || '').trim() === ''
-  showEmptyPlaceholder.value = empty
-  if (empty && block) {
-    const wrap = document.querySelector('.editor-scroll-wrap')
-    if (wrap) {
-      const wr = wrap.getBoundingClientRect()
-      // 以段落内第一个文本行（filler/br）作为垂直对齐基准，
-      // 避免占位符文字相对段落整体居中而偏离光标所在行
-      const lineEl = block.querySelector('br, [class*="filler"]') || block
-      const lr = lineEl.getBoundingClientRect()
-      placeholderLeft.value = Math.round(block.getBoundingClientRect().x - wr.x)
-      placeholderTop.value = Math.round(lr.y - wr.y)
-    }
-  }
-}
-
 /**
  * 列表末尾的"空列表项"中输入 / 时，自动转成普通段落再输入 /，
  * 保证 slash 快捷插入面板正常弹出（引擎仅在段落内触发 slash）。
@@ -268,39 +236,6 @@ function handleSlashInList(e: KeyboardEvent) {
     editorRef.value?.setParagraphStyle('p')
   } catch (err) {
     console.error('[Editor] 空列表项转段落失败:', err)
-  }
-}
-
-/** 引擎实际滚动容器引用（滚动发生在 .ne-editor-wrap 内部，外层容器不滚动） */
-let scrollContainer: HTMLElement | null = null
-
-/** 查找引擎实际滚动容器：优先 .ne-editor-wrap，兜底找 .editor-scroll-wrap 内首个可滚动元素 */
-function findScroller(): HTMLElement | null {
-  const direct = document.querySelector<HTMLElement>('.ne-editor-wrap')
-  if (direct) return direct
-  const wrap = document.querySelector('.editor-scroll-wrap')
-  if (!wrap) return null
-  for (const el of Array.from(wrap.querySelectorAll<HTMLElement>('*'))) {
-    const style = getComputedStyle(el)
-    if (style.overflowY === 'auto' || style.overflowY === 'scroll') return el
-  }
-  return null
-}
-
-/** 绑定滚动跟踪：滚动时重算占位符位置，使其始终贴合光标所在段落 */
-function bindScrollTracking() {
-  unbindScrollTracking()
-  scrollContainer = findScroller()
-  if (scrollContainer) {
-    scrollContainer.addEventListener('scroll', updateEmptyPlaceholder, { passive: true })
-  }
-}
-
-/** 解绑滚动跟踪（组件卸载/重建时清理，防监听泄漏） */
-function unbindScrollTracking() {
-  if (scrollContainer) {
-    scrollContainer.removeEventListener('scroll', updateEmptyPlaceholder)
-    scrollContainer = null
   }
 }
 
@@ -556,7 +491,6 @@ async function selectDocument(doc: any) {
 
 function handleEditorChange(value: string) {
   editorContent.value = value
-  updateEmptyPlaceholder()
   store.markModified(store.activeTabId!)
   parseOutline()
 }
@@ -579,9 +513,14 @@ function scrollToEditorEnd() {
       setTimeout(() => {
         const engine = document.querySelector('.ne-engine')
         if (engine) {
+          // 光标必须落在最后一个块元素内部（段落/标题/列表项），
+          // 引擎的 selection-observer 才能把 DOM 光标同步到文档模型；
+          // 直接放在引擎根容器上会导致引擎内部光标停留在文档开头（回车跳回开头）。
+          const blocks = engine.querySelectorAll('ne-p, ne-h1, ne-h2, ne-h3, ne-h4, ne-h5, ne-h6, ne-oli, ne-ul, ne-li')
+          const last = blocks[blocks.length - 1]
           const sel = window.getSelection()
           const range = document.createRange()
-          range.selectNodeContents(engine)
+          range.selectNodeContents(last || engine)
           range.collapse(false)
           sel?.removeAllRanges()
           sel?.addRange(range)
@@ -612,7 +551,6 @@ function tryInjectPending() {
         editorRef.value.setContent(content, 'text/html')
         editorContent.value = content
         isSwitching.value = false
-        updateEmptyPlaceholder()
         setTimeout(parseOutline, 200)
 
         // 自动聚焦到第一个正文段落开头，保证工具栏快捷插入（insert-card）可用
@@ -630,7 +568,6 @@ function tryInjectPending() {
           } else {
             editorRef.value?.focusToStart()
           }
-          updateEmptyPlaceholder()
         }, 300)
       } else {
         console.error('[Editor] editorRef 未就绪，重新入队 pendingContent')
@@ -661,8 +598,6 @@ function handleEditorLoad() {
     applyTypography()
     applyEngineOptions()
   }, 500)
-  // 编辑器就绪后绑定滚动跟踪（占位符随内容滚动）
-  bindScrollTracking()
   tryInjectPending()
 
   // ── 图片双击预览 ──
@@ -991,7 +926,6 @@ onMounted(async () => {
       if (editorRef.value) fn(editorRef.value)
     })
   }
-
   await Promise.all([
     store.loadCategories(),
     store.loadDocuments()
@@ -1015,7 +949,6 @@ onMounted(async () => {
 
 // 组件卸载时清理键盘监听（防止跨组件泄漏）
 onUnmounted(() => {
-  unbindScrollTracking()
   document.removeEventListener('keydown', handleSlashInList)
   ;[
     'editorSelectAll', 'editorScrollEnd',
@@ -1257,18 +1190,9 @@ onUnmounted(() => {
               :upload-image="handleUploadImage"
               scheme="text/html"
               @change="handleEditorChange"
-              @selectionchange="updateEmptyPlaceholder"
               @load="handleEditorLoad"
               @error="handleEditorError"
             />
-            <!-- 空段落占位符：仅光标位于空段落时显示，纯视觉引导不拦截输入 -->
-            <span
-              v-if="showEmptyPlaceholder && !isEditorLoading"
-              class="editor-empty-placeholder"
-              :style="placeholderLeft !== null && placeholderTop !== null
-                ? { left: placeholderLeft + 'px', top: placeholderTop + 'px' }
-                : {}"
-            >输入 / 唤起更多</span>
           </div>
 
           <!-- 选中文字浮动格式工具栏（独立组件，fixed 定位不侵入引擎 DOM） -->
@@ -2216,18 +2140,4 @@ onUnmounted(() => {
   background: #c0c0c0;
 }
 
-/* 空段落占位符（Placeholder）：仅视觉引导，不拦截输入、不可选中 */
-.editor-empty-placeholder {
-  position: absolute;
-  display: block;
-  line-height: 20px;
-  color: #999;
-  font-size: 15px;
-  font-weight: 400;
-  text-align: left;
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
-  z-index: 5;
-}
 </style>
