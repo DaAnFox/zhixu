@@ -1,0 +1,192 @@
+/**
+ * 快捷键统一管理器：
+ *  - 应用层快捷键（模块切换/窗口/编辑器操作/颜色快捷键）由本模块分发
+ *  - 引擎内置快捷键：枚举清单，键位可被用户配置覆盖，命中后通过 execCommand 触发
+ *  - 提供冲突检测，供设置页绑定新键位时使用
+ */
+import { globalShortcuts, knowledgeShortcuts } from '../config/settings-schema'
+import type { ShortcutFunction } from '../config/settings-schema'
+import type { useSettingsStore } from '../stores/settings'
+
+type SettingsStore = ReturnType<typeof useSettingsStore>
+
+/** 引擎快捷键条目（动态枚举） */
+export interface EngineShortcut {
+  name: string
+  keys: string[] // win 格式：['ctrl','b']
+  text: string
+}
+
+/** 应用层动作执行器：functionId → 执行函数 */
+type ActionFn = () => void
+
+const allAppShortcuts: ShortcutFunction[] = [...globalShortcuts, ...knowledgeShortcuts]
+const appActions = new Map<string, ActionFn>()
+
+/** 当前激活模块（由 App 层注入） */
+let currentModule: string | null = null
+let settingsStore: SettingsStore | null = null
+let getEngine: (() => any) | null = null
+let engineShortcuts: EngineShortcut[] = []
+let keydownBound = false
+
+/** 初始化：注入 settings store、当前模块获取函数、引擎实例获取函数 */
+export function initShortcutManager(opts: {
+  settings: SettingsStore
+  getModule: () => string | null
+  getEngine: () => any
+}) {
+  settingsStore = opts.settings
+  currentModule = opts.getModule()
+  getEngine = opts.getEngine
+  // 模块变化由 App 层调用 setCurrentModule 更新
+  if (!keydownBound) {
+    window.addEventListener('keydown', onKeyDown, { capture: true })
+    keydownBound = true
+  }
+}
+
+export function setCurrentModule(module: string | null) {
+  currentModule = module
+}
+
+/** 注册应用层动作（模块/页面挂载时注册，卸载时移除） */
+export function registerAction(id: string, fn: ActionFn) {
+  appActions.set(id, fn)
+}
+
+export function unregisterAction(id: string) {
+  appActions.delete(id)
+}
+
+/** 知识模块编辑器加载后，注入引擎快捷键清单（win 格式） */
+export function loadEngineShortcuts(svc: any): EngineShortcut[] {
+  engineShortcuts = []
+  try {
+    if (svc && typeof svc.getAllHotKeys === 'function') {
+      const all = svc.getAllHotKeys()
+      const entries = all && typeof all === 'object' && !Array.isArray(all) ? Object.entries(all) : []
+      engineShortcuts = entries
+        .map(([name, info]: [string, any]) => ({
+          name,
+          keys: normalizeKeys(info?.keys || []),
+          text: info?.text || name,
+        }))
+        .filter(s => s.keys.length > 0)
+    }
+  } catch (e) {
+    console.error('loadEngineShortcuts:', e)
+  }
+  return engineShortcuts
+}
+
+export function getEngineShortcuts(): EngineShortcut[] {
+  return engineShortcuts
+}
+
+/** 键位标准化：cmd→ctrl、opt→alt、字母小写；返回 win 键位数组 */
+export function normalizeKeys(keys: string[]): string[] {
+  return keys.map(k => {
+    const lower = String(k).toLowerCase()
+    if (lower === 'cmd' || lower === 'meta') return 'ctrl'
+    if (lower === 'opt' || lower === 'alt') return 'alt'
+    return lower
+  })
+}
+
+/** 解析键位数组为匹配对象 */
+function parseKeys(keys: string[]): { ctrl: boolean; alt: boolean; shift: boolean; key: string } {
+  const modifiers = new Set(['ctrl', 'alt', 'shift'])
+  return {
+    ctrl: keys.includes('ctrl'),
+    alt: keys.includes('alt'),
+    shift: keys.includes('shift'),
+    key: keys.filter(k => !modifiers.has(k)).join('+') || '',
+  }
+}
+
+/** 判断事件是否匹配键位 */
+function keyMatches(e: KeyboardEvent, keys: string[]): boolean {
+  if (!keys.length) return false
+  const p = parseKeys(keys)
+  if (e.ctrlKey !== p.ctrl || e.altKey !== p.alt || e.shiftKey !== p.shift) return false
+  if (!p.key) return false
+  const k = e.key.toLowerCase()
+  // 支持字母/符号/数字与键码（如 190）
+  return k === p.key || String(e.keyCode) === p.key
+}
+
+/** 当前某功能的生效键位（用户配置优先，否则默认） */
+function effectiveKeys(id: string, fallback: string[]): string[] {
+  const cfg = settingsStore?.shortcuts?.[id]
+  return cfg !== undefined ? cfg : fallback
+}
+
+function onKeyDown(e: KeyboardEvent) {
+  // 1. 应用层快捷键
+  for (const f of allAppShortcuts) {
+    if (f.scope === 'module' && f.module && f.module !== currentModule) continue
+    const keys = effectiveKeys(f.id, f.defaultKeys)
+    if (keyMatches(e, keys)) {
+      e.preventDefault()
+      e.stopPropagation()
+      appActions.get(f.id)?.()
+      return
+    }
+  }
+
+  // 2. 引擎快捷键（知识模块编辑器内）：命中 → 拦截并触发引擎命令
+  if (currentModule === 'knowledge' && getEngine) {
+    const engine = getEngine()
+    if (engine && typeof engine.execCommand === 'function') {
+      for (const s of engineShortcuts) {
+        // 用户若修改了该引擎快捷键，键位取配置；否则默认
+        const keys = effectiveKeys(`engine.${s.name}`, s.keys)
+        if (keyMatches(e, keys)) {
+          e.preventDefault()
+          e.stopPropagation()
+          try {
+            engine.execCommand(s.name)
+          } catch (err) {
+            console.error(`execCommand(${s.name}) failed:`, err)
+          }
+          return
+        }
+      }
+    }
+  }
+}
+
+/** 冲突检测：返回与新键位冲突的功能描述（应用层 + 引擎，排除自身） */
+export function findConflicts(selfId: string, keys: string[], module: string): string[] {
+  if (!keys.length) return []
+  const conflicts: string[] = []
+  const check = (id: string, label: string, k: string[]) => {
+    if (id === selfId) return
+    if (k.length && JSON.stringify(k) === JSON.stringify(keys)) {
+      conflicts.push(label)
+    }
+  }
+  for (const f of allAppShortcuts) {
+    if (f.scope === 'module' && f.module !== module) continue
+    check(f.id, f.label, effectiveKeys(f.id, f.defaultKeys))
+  }
+  for (const s of engineShortcuts) {
+    check(`engine.${s.name}`, `编辑器：${s.text || s.name}`, effectiveKeys(`engine.${s.name}`, s.keys))
+  }
+  return conflicts
+}
+
+/** 系统保留键：禁止绑定 */
+export const reservedKeys: string[] = [
+  'ctrl+alt+delete',
+  'alt+tab',
+  'ctrl+escape',
+  'alt+f4',
+  'win',
+]
+
+export function isReserved(keys: string[]): boolean {
+  const sig = keys.join('+')
+  return reservedKeys.some(r => sig.includes(r.split('+')[0]) && r === sig)
+}

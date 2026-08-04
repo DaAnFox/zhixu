@@ -3,6 +3,7 @@ import {computed, onMounted} from 'vue'
 import {settingSections} from '../config/settings-schema'
 import type {SwitchOption} from '../config/settings-schema'
 import {useSettingsStore} from '../stores/settings'
+import ShortcutSetting from '../components/ShortcutSetting.vue'
 
 const settings = useSettingsStore()
 
@@ -52,6 +53,9 @@ const sections = computed(() => settingSections)
       style="border-bottom: 1px solid var(--border);"
     >
       <h2 class="text-h2 mb-4">{{ section.title }}</h2>
+
+      <!-- 每模块快捷键设置 -->
+      <ShortcutSetting :module="section.module" :title="section.title" />
 
       <p
         v-if="section.items.length === 0"

@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted, nextTick, onErrorCaptured, onUnmounted
 import { useKnowledgeStore } from '../stores/knowledge'
 import { useSettingsStore } from '../stores/settings'
 import { toolbarOptions } from '../config/settings-schema'
+import { registerAction, unregisterAction, loadEngineShortcuts } from '../utils/shortcut-manager'
 import { YuqueRichText } from 'yuque-editor-core/vue'
 import type { YuqueEditorRef, UploadResult } from 'yuque-editor-core/editor'
 import {
@@ -226,15 +227,6 @@ function unbindScrollTracking() {
     scrollContainer = null
   }
 }
-
-/**
- * Ctrl+A 键盘拦截 handler（模块级引用，跨组件重建持久）
- *
- * 历史坑：曾声明在 handleEditorLoad 内部，每次重建都是新变量 → 旧 handler 永不
- * 移除 → capture 监听叠加 → Ctrl+A 重复全选、Backspace 被多次拦截。必须提升为
- * 模块级并在 onUnmounted 清理。
- */
-let keydownHandler: ((e: Event) => void) | null = null
 
 /**
  * 防抖保存快照（修复 tab 切换竞态）
@@ -493,6 +485,42 @@ function handleEditorChange(value: string) {
   parseOutline()
 }
 
+/** 编辑器：渐进滚动到文档末尾（引擎分区渲染对瞬跳不友好，逐步滚动触发挂载） */
+function scrollToEditorEnd() {
+  const container = document.querySelector('.editor-scroll-wrap') as HTMLElement | null
+  if (!container) return
+  const start = container.scrollTop
+  const end = container.scrollHeight - container.clientHeight
+  const duration = 300
+  const startTime = performance.now()
+  const step = (now: number) => {
+    const t = Math.min((now - startTime) / duration, 1)
+    container.scrollTop = start + (end - start) * (1 - (1 - t) * (1 - t))
+    if (t < 1) {
+      requestAnimationFrame(step)
+    } else {
+      // 滚动结束后设置光标到文档末尾（DOM Selection → 引擎同步）
+      setTimeout(() => {
+        const engine = document.querySelector('.ne-engine')
+        if (engine) {
+          const sel = window.getSelection()
+          const range = document.createRange()
+          range.selectNodeContents(engine)
+          range.collapse(false)
+          sel?.removeAllRanges()
+          sel?.addRange(range)
+        }
+      }, 80)
+    }
+  }
+  requestAnimationFrame(step)
+}
+
+/** 编辑器：全选（引擎 selectAll，模型同步） */
+function selectAllInEditor() {
+  editorRef.value?.selectAll()
+}
+
 /** 尝试注入待加载内容（编辑器 api 就绪后由 onLoad 调用；内容就绪后由切换流程调用） */
 function tryInjectPending() {
   if (pendingContent.value === null) return
@@ -542,68 +570,17 @@ function tryInjectPending() {
 function handleEditorLoad() {
   isEditorLoading.value = false
   editorLoaded = true
+  // 枚举引擎内置快捷键（供快捷键设置展示与键位映射）
+  const editorEl = document.querySelector('.ne-editor') as any
+  const svc = editorEl?.editor?.renderer?._$services?.IHotKeyRendererService
+    || editorEl?.editor?.iRenderer?._$services?.IHotKeyRendererService
+  if (svc) loadEngineShortcuts(svc)
   // 应用 slash 弹窗组件过滤（按设置隐藏用不到的组件）。
   // onLoad 触发时引擎实例尚未挂到 DOM，需延迟到实例就绪后设置。
   setTimeout(applySlashFilter, 500)
   // 编辑器就绪后绑定滚动跟踪（占位符随内容滚动）
   bindScrollTracking()
   tryInjectPending()
-
-  // ── Ctrl+A 全选（capture 拦截 → 引擎 selectAll，模型同步）──
-  // Delete/Backspace 不截留，交由引擎原生处理（曾用 execCommand('delete') 只改
-  // DOM 视图导致模型不同步，已移除）
-  setTimeout(() => {
-    const container = document.querySelector('.editor-scroll-wrap')
-    if (!container) return
-    // 清理旧的 handler（编辑器重建时防叠加）
-    if (keydownHandler) {
-      container.removeEventListener('keydown', keydownHandler, { capture: true })
-      keydownHandler = null
-    }
-    keydownHandler = (e: Event) => {
-      const ke = e as KeyboardEvent
-      const active = document.activeElement
-      if (!container!.contains(active)) return
-      if ((ke.ctrlKey || ke.metaKey) && ke.key.toLowerCase() === 'a') {
-        ke.preventDefault()
-        ke.stopPropagation()
-        editorRef.value?.selectAll()
-        return
-      }
-      // Ctrl+End：渐进滚动到末尾（引擎分区渲染对瞬跳不友好，逐步滚动触发挂载）
-      if ((ke.ctrlKey || ke.metaKey) && ke.key.toLowerCase() === 'end') {
-        ke.preventDefault()
-        ke.stopPropagation()
-        const scroller = container as HTMLElement
-        const start = scroller.scrollTop
-        const end = scroller.scrollHeight - scroller.clientHeight
-        const duration = 300
-        const startTime = performance.now()
-        const step = (now: number) => {
-          const t = Math.min((now - startTime) / duration, 1)
-          scroller.scrollTop = start + (end - start) * (1 - (1 - t) * (1 - t))
-          if (t < 1) {
-            requestAnimationFrame(step)
-          } else {
-            // 滚动结束后设置光标到文档末尾（DOM Selection → 引擎同步）
-            setTimeout(() => {
-              const engine = document.querySelector('.ne-engine')
-              if (engine) {
-                const sel = window.getSelection()
-                const range = document.createRange()
-                range.selectNodeContents(engine)
-                range.collapse(false)
-                sel?.removeAllRanges()
-                sel?.addRange(range)
-              }
-            }, 80)
-          }
-        }
-        requestAnimationFrame(step)
-      }
-    }
-    container.addEventListener('keydown', keydownHandler, { capture: true })
-  }, 300)
 
   // ── 图片双击预览 ──
   setTimeout(async () => {
@@ -903,6 +880,28 @@ onMounted(async () => {
   await settings.load()
   applyToolbarHide()
 
+  // 注册快捷键动作：编辑器操作 + 字体/高亮颜色
+  registerAction('editorSelectAll', selectAllInEditor)
+  registerAction('editorScrollEnd', scrollToEditorEnd)
+  const colorActions: [string, (r: any) => void][] = [
+    ['colorDefault', r => r.clearColor()],
+    ['colorRed', r => r.setColor('#E54D42')],
+    ['colorYellow', r => r.setColor('#F6B00B')],
+    ['colorGreen', r => r.setColor('#5FB236')],
+    ['colorBlue', r => r.setColor('#1890FF')],
+    ['colorPurple', r => r.setColor('#722ED1')],
+    ['highlightYellow', r => r.setBgColor('#FFFBE6')],
+    ['highlightRed', r => r.setBgColor('#FFF1F0')],
+    ['highlightGreen', r => r.setBgColor('#F6FFED')],
+    ['highlightBlue', r => r.setBgColor('#E6F7FF')],
+    ['highlightPink', r => r.setBgColor('#FFF0F6')],
+  ]
+  for (const [id, fn] of colorActions) {
+    registerAction(id, () => {
+      if (editorRef.value) fn(editorRef.value)
+    })
+  }
+
   await Promise.all([
     store.loadCategories(),
     store.loadDocuments()
@@ -927,11 +926,11 @@ onMounted(async () => {
 // 组件卸载时清理键盘监听（防止跨组件泄漏）
 onUnmounted(() => {
   unbindScrollTracking()
-  const container = document.querySelector('.editor-scroll-wrap')
-  if (container && keydownHandler) {
-    container.removeEventListener('keydown', keydownHandler, { capture: true })
-    keydownHandler = null
-  }
+  ;[
+    'editorSelectAll', 'editorScrollEnd',
+    'colorDefault', 'colorRed', 'colorYellow', 'colorGreen', 'colorBlue', 'colorPurple',
+    'highlightYellow', 'highlightRed', 'highlightGreen', 'highlightBlue', 'highlightPink',
+  ].forEach(unregisterAction)
 })
 </script>
 

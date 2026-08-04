@@ -32,6 +32,52 @@ export interface SettingSection {
   items: SettingItem[]
 }
 
+/** 快捷键功能定义（应用层：可修改/新增/重置） */
+export interface ShortcutFunction {
+  id: string
+  label: string
+  /** 默认键位（Windows 修饰符: ctrl/alt/shift + 按键，如 ['ctrl','1']；无则 []） */
+  defaultKeys: string[]
+  /** 作用域：global 始终生效，module 仅对应模块激活时生效 */
+  scope: 'global' | 'module'
+  /** 模块标识（scope=module 时生效的模块） */
+  module?: 'knowledge' | 'todo' | 'diary'
+}
+
+/** 全局快捷键 */
+export const globalShortcuts: ShortcutFunction[] = [
+  { id: 'switchTodo', label: '切换到待办', defaultKeys: ['ctrl', '1'], scope: 'global' },
+  { id: 'switchDiary', label: '切换到日志', defaultKeys: ['ctrl', '2'], scope: 'global' },
+  { id: 'switchKnowledge', label: '切换到知识', defaultKeys: ['ctrl', '3'], scope: 'global' },
+  { id: 'switchSettings', label: '切换到设置', defaultKeys: ['ctrl', '4'], scope: 'global' },
+  { id: 'toggleWindow', label: '显示/隐藏窗口', defaultKeys: ['ctrl', 'shift', 'x'], scope: 'global' },
+]
+
+/** 知识模块快捷键 */
+export const knowledgeShortcuts: ShortcutFunction[] = [
+  { id: 'editorSelectAll', label: '编辑器全选', defaultKeys: ['ctrl', 'a'], scope: 'module', module: 'knowledge' },
+  { id: 'editorScrollEnd', label: '滚动到文档末尾', defaultKeys: ['ctrl', 'end'], scope: 'module', module: 'knowledge' },
+  // 字体颜色
+  { id: 'colorDefault', label: '恢复正文字体默认色', defaultKeys: ['alt', 'd'], scope: 'module', module: 'knowledge' },
+  { id: 'colorRed', label: '字体颜色·红色', defaultKeys: ['alt', 'r'], scope: 'module', module: 'knowledge' },
+  { id: 'colorYellow', label: '字体颜色·黄色', defaultKeys: ['alt', 'y'], scope: 'module', module: 'knowledge' },
+  { id: 'colorGreen', label: '字体颜色·绿色', defaultKeys: ['alt', 'g'], scope: 'module', module: 'knowledge' },
+  { id: 'colorBlue', label: '字体颜色·蓝色', defaultKeys: ['alt', 'b'], scope: 'module', module: 'knowledge' },
+  { id: 'colorPurple', label: '字体颜色·紫色', defaultKeys: ['alt', 'p'], scope: 'module', module: 'knowledge' },
+  // 高亮背景色
+  { id: 'highlightYellow', label: '高亮·黄色', defaultKeys: ['ctrl', 'alt', 'y'], scope: 'module', module: 'knowledge' },
+  { id: 'highlightRed', label: '高亮·红色', defaultKeys: ['ctrl', 'alt', 'r'], scope: 'module', module: 'knowledge' },
+  { id: 'highlightGreen', label: '高亮·绿色', defaultKeys: ['ctrl', 'alt', 'g'], scope: 'module', module: 'knowledge' },
+  { id: 'highlightBlue', label: '高亮·蓝色', defaultKeys: ['ctrl', 'alt', 'b'], scope: 'module', module: 'knowledge' },
+  { id: 'highlightPink', label: '高亮·粉色', defaultKeys: ['ctrl', 'alt', 'p'], scope: 'module', module: 'knowledge' },
+]
+
+/** 全部应用层快捷键（按模块分组展示） */
+export const shortcutSections: { module: string; title: string; shortcuts: ShortcutFunction[] }[] = [
+  { module: 'global', title: '全局', shortcuts: globalShortcuts },
+  { module: 'knowledge', title: '知识', shortcuts: knowledgeShortcuts },
+]
+
 /** slash 快捷插入面板组件清单（取自引擎菜单项） */
 export const slashComponentOptions: SwitchOption[] = [
   // 文本格式

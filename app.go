@@ -2,18 +2,22 @@ package main
 
 import (
 	"context"
+	"sync"
 
 	"zhixu/data"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // App struct
 type App struct {
 	ctx context.Context
+	windowVisible bool
+	windowMu      sync.Mutex
 }
 
 // NewApp creates a new App application struct
 func NewApp() *App {
-	return &App{}
+	return &App{windowVisible: true}
 }
 
 // startup initializes the app
@@ -23,11 +27,40 @@ func (a *App) startup(ctx context.Context) {
 	if err := data.InitDB(); err != nil {
 		println("DB init error:", err.Error())
 	}
+	// 注册显示/隐藏窗口系统热键（默认 Ctrl+Shift+X，窗口隐藏后仍可恢复）
+	mods, vk := keyToModsVk([]string{"ctrl", "shift", "x"})
+	if err := registerWindowHotkey(mods, vk, a.ToggleWindow); err != nil {
+		println("register hotkey error:", err.Error())
+	}
 }
 
 // shutdown closes database
 func (a *App) shutdown(ctx context.Context) {
+	unregisterWindowHotkey()
 	data.Close()
+}
+
+// ToggleWindow 切换主窗口显示/隐藏（供快捷键使用）
+func (a *App) ToggleWindow() {
+	a.windowMu.Lock()
+	defer a.windowMu.Unlock()
+	if a.windowVisible {
+		runtime.WindowHide(a.ctx)
+		a.windowVisible = false
+	} else {
+		runtime.WindowShow(a.ctx)
+		a.windowVisible = true
+	}
+}
+
+// SetWindowHotkey 更新显示/隐藏窗口热键（设置页修改后调用）
+func (a *App) SetWindowHotkey(keys []string) error {
+	mods, vk := keyToModsVk(keys)
+	if vk == 0 || mods == 0 {
+		unregisterWindowHotkey()
+		return nil
+	}
+	return registerWindowHotkey(mods, vk, a.ToggleWindow)
 }
 
 // ── Project methods ──

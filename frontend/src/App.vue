@@ -1,14 +1,18 @@
 <script lang="ts" setup>
-import {computed, onMounted, onUnmounted} from 'vue'
+import {computed, onMounted, onUnmounted, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {useAppStore} from './stores/app'
+import {useSettingsStore} from './stores/settings'
 import {themeConfig} from './config/antd-theme'
 import {Menu} from 'ant-design-vue'
 import {AppstoreOutlined, BookOutlined, BulbOutlined, SettingOutlined} from '@ant-design/icons-vue'
+import {initShortcutManager, registerAction, unregisterAction, setCurrentModule} from './utils/shortcut-manager'
+import {ToggleWindow, SetWindowHotkey} from '../wailsjs/go/main/App'
 
 const route = useRoute()
 const router = useRouter()
 const store = useAppStore()
+const settings = useSettingsStore()
 
 const navItems = [
   {key: 'projects', icon: 'kanban', label: '待办'},
@@ -27,20 +31,48 @@ function handleMenuClick(e: {key: string|number}) {
   navigateTo(String(e.key))
 }
 
-// Global keyboard shortcuts (window-level)
-function onGlobalKeydown(e: KeyboardEvent) {
-  // Module shortcuts: ⌘1-4
-  if ((e.metaKey || e.ctrlKey) && ['1', '2', '3', '4'].includes(e.key)) {
-    e.preventDefault()
-    const idx = parseInt(e.key) - 1
-    if (idx < navItems.length) navigateTo(navItems[idx].key)
-  }
-  // ⌘N: new item will be added per module
-  // ⌘S: save will be added per module
-}
+onMounted(async () => {
+  await settings.load()
+  initShortcutManager({
+    settings,
+    getModule: () => route.name as string | null,
+    getEngine: () => (document.querySelector('.ne-editor') as any)?.editor ?? null,
+  })
+  // 模块切换动作
+  registerAction('switchTodo', () => navigateTo('projects'))
+  registerAction('switchDiary', () => navigateTo('notes'))
+  registerAction('switchKnowledge', () => navigateTo('knowledge'))
+  registerAction('switchSettings', () => navigateTo('settings'))
+  // 显示/隐藏窗口（前端可见时触发；窗口隐藏后由系统热键恢复）
+  registerAction('toggleWindow', () => {
+    try {
+      ToggleWindow()
+    } catch (e) {
+      console.warn('[Window] ToggleWindow 失败:', e)
+    }
+  })
+  setCurrentModule(route.name as string | null)
+})
 
-onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
-onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
+watch(() => route.name, (name) => {
+  setCurrentModule(name as string | null)
+})
+
+// 窗口热键键位变化 → 通知 Go 重新注册系统热键
+watch(
+  () => settings.keysFor('toggleWindow').join('+'),
+  (sig) => {
+    try {
+      SetWindowHotkey(sig ? sig.split('+') : [])
+    } catch (e) {
+      console.warn('[Window] SetWindowHotkey 失败:', e)
+    }
+  }
+)
+
+onUnmounted(() => {
+  ;['switchTodo', 'switchDiary', 'switchKnowledge', 'switchSettings', 'toggleWindow'].forEach(unregisterAction)
+})
 </script>
 
 <template>
