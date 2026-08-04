@@ -41,6 +41,8 @@ const visible = ref(false)
 const pos = ref({ left: -9999, top: -9999 })
 const picker = ref<'color' | 'bg' | null>(null)
 const toolbarRef = ref<HTMLElement | null>(null)
+const hintMsg = ref('')
+let hintTimer: ReturnType<typeof setTimeout> | null = null
 let rafId = 0
 
 /** rAF 合并高频事件（selectionchange / scroll / resize），避免频繁布局抖动 */
@@ -92,11 +94,92 @@ function place() {
   visible.value = true
 }
 
-/** 执行引擎命令并保持浮动条贴合选区（引擎异步刷新 DOM，延迟再重查一次） */
+/** 保存当前选区（含 Range 克隆与文本，用于命令后恢复，防止引擎折叠选区/光标跳走） */
+function saveSelection(): { range: Range | null; text: string } | null {
+  const sel = window.getSelection()
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return null
+  const range = sel.getRangeAt(0)
+  const engine = document.querySelector('.ne-engine')
+  if (!engine || !engine.contains(range.commonAncestorContainer)) return null
+  return { range: range.cloneRange(), text: range.toString() }
+}
+
+/** 恢复选区：优先用保存的 Range 克隆；节点失效时按文本在引擎内重建 */
+function restoreSelection(saved: { range: Range | null; text: string } | null) {
+  if (!saved) return
+  const sel = window.getSelection()
+  if (!sel) return
+  try {
+    if (saved.range) {
+      sel.removeAllRanges()
+      sel.addRange(saved.range)
+      if (sel.toString().length > 0) return
+    }
+  } catch {
+    // DOM 被引擎重建，Range 引用失效，走文本重建
+  }
+  const engine = document.querySelector('.ne-engine')
+  if (!engine || !saved.text) return
+  const walker = document.createTreeWalker(engine, NodeFilter.SHOW_TEXT)
+  let node: Node | null
+  while ((node = walker.nextNode())) {
+    const t = node.textContent || ''
+    const idx = t.indexOf(saved.text)
+    if (idx >= 0) {
+      const range = document.createRange()
+      range.setStart(node, idx)
+      range.setEnd(node, idx + saved.text.length)
+      sel.removeAllRanges()
+      sel.addRange(range)
+      return
+    }
+  }
+}
+
+/** 检测选区是否包含行内代码（ne-code/code），命中时引擎格式命令会错乱，需防护 */
+function selectionHasCode(): boolean {
+  const sel = window.getSelection()
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return false
+  const range = sel.getRangeAt(0)
+  const root = range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+    ? range.commonAncestorContainer as Element
+    : range.commonAncestorContainer.parentElement
+  if (!root) return false
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT)
+  let el: Node | null
+  while ((el = walker.nextNode())) {
+    const e = el as Element
+    const isCode = e.tagName === 'NE-CODE' || (typeof e.classList !== 'undefined' && e.classList.contains('ne-code'))
+    if (isCode && range.intersectsNode(e)) return true
+  }
+  return false
+}
+
+/** 显示轻提示（含代码选区被拦截时，短暂提示用户） */
+function showHint(text: string) {
+  hintMsg.value = text
+  if (hintTimer) clearTimeout(hintTimer)
+  hintTimer = setTimeout(() => {
+    hintMsg.value = ''
+  }, 1800)
+}
+
+/**
+ * 执行引擎命令：
+ * - 含行内代码选区：引擎命令会错乱（格式应用到文档开头、光标跳走、污染文档），直接拦截并提示
+ * - 普通选区：命令前后保存/恢复选区，防止引擎折叠选区导致浮动条消失
+ */
 function exec(fn: (ed: YuqueEditorRef) => void) {
   if (!props.editorRef) return
+  if (selectionHasCode()) {
+    picker.value = null
+    showHint('选区包含代码，请分两次选择')
+    return
+  }
+  const saved = saveSelection()
   fn(props.editorRef)
   picker.value = null
+  restoreSelection(saved)
   scheduleUpdate()
   setTimeout(scheduleUpdate, 150)
 }
@@ -116,6 +199,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (rafId) cancelAnimationFrame(rafId)
+  if (hintTimer) clearTimeout(hintTimer)
   document.removeEventListener('selectionchange', scheduleUpdate)
   document.removeEventListener('scroll', scheduleUpdate, { capture: true })
   window.removeEventListener('resize', scheduleUpdate)
@@ -130,7 +214,8 @@ onUnmounted(() => {
       class="float-toolbar"
       :class="{ 'float-toolbar--dark': dark }"
       :style="{ left: pos.left + 'px', top: pos.top + 'px' }"
-      @mousedown.prevent
+      @mousedown.prevent.stop
+      @pointerdown.prevent.stop
     >
       <button
         class="ft-btn"
@@ -165,14 +250,13 @@ onUnmounted(() => {
 
       <div class="ft-picker-wrap">
         <button
-          class="ft-btn ft-color-btn"
+          class="ft-btn"
           data-action="color"
           title="文字颜色"
           aria-label="文字颜色"
           @click="togglePicker('color')"
         >
           <FontColorsOutlined />
-          <i class="ft-color-bar" />
         </button>
         <div v-if="picker === 'color'" class="ft-picker">
           <button
@@ -188,14 +272,13 @@ onUnmounted(() => {
 
       <div class="ft-picker-wrap">
         <button
-          class="ft-btn ft-color-btn"
+          class="ft-btn"
           data-action="bg"
           title="高亮颜色"
           aria-label="高亮颜色"
           @click="togglePicker('bg')"
         >
           <HighlightOutlined />
-          <i class="ft-bg-bar" />
         </button>
         <div v-if="picker === 'bg'" class="ft-picker">
           <button
@@ -218,6 +301,8 @@ onUnmounted(() => {
         aria-label="清除格式"
         @click="exec(ed => ed.clearFormat())"
       ><ClearOutlined /></button>
+
+      <div v-if="hintMsg" class="ft-hint" role="status">{{ hintMsg }}</div>
     </div>
   </Teleport>
 </template>
@@ -271,23 +356,6 @@ onUnmounted(() => {
 
 .ft-btn:hover { background: rgba(0, 0, 0, 0.06); }
 .float-toolbar--dark .ft-btn:hover { background: rgba(255, 255, 255, 0.12); }
-
-.ft-color-btn {
-  position: relative;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.ft-color-bar,
-.ft-bg-bar {
-  display: block;
-  width: 12px;
-  height: 3px;
-  border-radius: 2px;
-}
-
-.ft-color-bar { background: #333; }
-.ft-bg-bar { background: #fff3bf; }
 
 .ft-divider {
   width: 1px;
@@ -345,5 +413,21 @@ onUnmounted(() => {
   height: 12px;
   border-radius: 3px;
   border: 1px solid rgba(0, 0, 0, 0.15);
+}
+
+.ft-hint {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  background: rgba(0, 0, 0, 0.78);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.4;
+  border-radius: 6px;
+  white-space: nowrap;
+  z-index: 2001;
+  pointer-events: none;
 }
 </style>

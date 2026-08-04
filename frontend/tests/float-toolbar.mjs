@@ -5,6 +5,8 @@
  *   R7 点击加粗 → 选区文字变粗且编辑器未失焦
  *   R8 滚动 → 浮动条跟随选区重定位且仍可见
  *   R9 设置关闭 → 选中文字不显示浮动条
+ *   R10 选择颜色后 → 选区保留、浮动条仍在、颜色生效
+ *   R11 含行内代码选区 → 点击不污染文档、选区保留、提示出现、浮动条仍在
  */
 import { chromium } from 'playwright';
 
@@ -135,6 +137,93 @@ async function main() {
   await selectFirstLine(page);
   const count9 = await page.locator('.float-toolbar').count();
   check('R9 关闭设置后选中文字不显示浮动条', count9 === 0, `count=${count9}`);
+
+  // ── R10: 选择颜色后选区保留、浮动条仍在、颜色生效 ──
+  await openVue3Doc(page);
+  await selectFirstLine(page);
+  await page.locator('.float-toolbar [data-action="color"]').first().click();
+  await page.waitForTimeout(300);
+  const pick = page.locator('.float-toolbar .ft-picker .ft-picker-item');
+  if (await pick.count() > 0) {
+    await pick.nth(1).click(); // 红
+    await page.waitForTimeout(500);
+  }
+  const r10 = await page.evaluate(() => {
+    const sel = window.getSelection();
+    const node = sel?.anchorNode;
+    const el = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return {
+      selLen: sel ? sel.toString().length : -1,
+      color: el ? getComputedStyle(el).color : 'none'
+    };
+  });
+  check('R10 选色后选区保留', r10.selLen > 0, `selLen=${r10.selLen}`);
+  check('R10 选色后浮动条仍在', (await page.locator('.float-toolbar').count()) > 0);
+  check('R10 颜色生效', r10.color === 'rgb(229, 77, 66)', `color=${r10.color}`);
+
+  // ── R11: 含行内代码选区 → 点击不污染文档、选区保留、提示出现 ──
+  const codeDocHtml = '<div class="lake-content" typography="traditional"><p class="ne-p"><span class="ne-text">测试普通文字开头</span><code class="ne-code"><span class="ne-text">inline-code</span></code><span class="ne-text">测试末尾文字结尾</span></p></div>';
+  await page.evaluate((html) => {
+    const raw = localStorage.getItem('zhixu-mock-data');
+    const s = JSON.parse(raw);
+    s.documents.push({
+      id: 'doc-code-r11', categoryId: 'cat-frontend', title: '代码文档R11',
+      content: html, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+    });
+    localStorage.setItem('zhixu-mock-data', JSON.stringify(s));
+  }, codeDocHtml);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForTimeout(800);
+  frontendExpanded = false;
+  await openDocByTitle(page, '代码文档R11');
+  await page.waitForSelector('.ne-editor', { timeout: 15000 });
+  await page.waitForTimeout(2500);
+
+  // JS 选区：跨行内代码选中整段
+  const selOk = await page.evaluate(() => {
+    const engine = document.querySelector('.ne-engine');
+    if (!engine) return false;
+    const walker = document.createTreeWalker(engine, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      const t = node.textContent || '';
+      if (t.includes('测试普通文字开头')) nodes.push(node);
+      if (t.includes('测试末尾文字结尾')) nodes.push(node);
+    }
+    if (nodes.length < 2) return false;
+    const range = document.createRange();
+    range.setStart(nodes[0], 0);
+    range.setEnd(nodes[nodes.length - 1], nodes[nodes.length - 1].textContent.length);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    return range.toString().length > 0;
+  });
+  await page.waitForTimeout(400);
+  check('R11 含代码选区建立成功', !!selOk);
+
+  const docBefore = await page.evaluate(() => {
+    const ed = document.querySelector('.ne-editor')?.editor;
+    return ed && typeof ed.getDocument === 'function' ? JSON.stringify(ed.getDocument()) : '';
+  });
+  const tb11 = await page.locator('.float-toolbar').boundingBox();
+  if (tb11) {
+    await page.locator('.float-toolbar [data-action="bold"]').first().click();
+    await page.waitForTimeout(500);
+  }
+  const r11 = await page.evaluate(() => {
+    const ed = document.querySelector('.ne-editor')?.editor;
+    const sel = window.getSelection();
+    return {
+      doc: ed && typeof ed.getDocument === 'function' ? JSON.stringify(ed.getDocument()) : '',
+      selLen: sel && sel.rangeCount ? sel.toString().length : -1
+    };
+  });
+  check('R11 含代码选区点击不污染文档', r11.doc === docBefore, r11.doc === docBefore ? '' : 'document changed');
+  check('R11 含代码选区点击后选区保留', r11.selLen > 0, `selLen=${r11.selLen}`);
+  check('R11 提示出现', (await page.locator('.float-toolbar .ft-hint').count()) > 0);
+  check('R11 浮动条仍在', (await page.locator('.float-toolbar').count()) > 0);
 
   await browser.close();
   console.log(failures === 0 ? '\n全部通过' : `\n${failures} 项失败`);
