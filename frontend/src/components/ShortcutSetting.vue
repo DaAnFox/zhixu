@@ -24,6 +24,28 @@ const engineShortcuts = computed(() => {
   return settings.engineShortcuts.length ? settings.engineShortcuts : getEngineShortcuts()
 })
 
+/** 应用层功能按组分 */
+const groupedFuncs = computed(() => {
+  const map = new Map<string, typeof funcs.value>()
+  for (const f of funcs.value) {
+    const g = f.group || '其他'
+    if (!map.has(g)) map.set(g, [])
+    map.get(g)!.push(f)
+  }
+  return Array.from(map.entries())
+})
+
+/** 引擎快捷键按组分 */
+const groupedEngine = computed(() => {
+  const map = new Map<string, typeof engineShortcuts.value>()
+  for (const s of engineShortcuts.value) {
+    const g = s.group || '其他'
+    if (!map.has(g)) map.set(g, [])
+    map.get(g)!.push(s)
+  }
+  return Array.from(map.entries())
+})
+
 /** 键位显示格式化：['ctrl','shift','x'] → Ctrl+Shift+X */
 const keyCodeMap: Record<number, string> = {
   187: '=', 188: ',', 189: '-', 190: '.', 219: '[', 220: '\\', 221: ']',
@@ -162,41 +184,43 @@ function defaultKeysOf(id: string): string[] {
         <span class="col-custom">自定义快捷键</span>
       </div>
 
-      <!-- 应用层功能 -->
-      <div v-for="f in funcs" :key="f.id" class="shortcut-row">
-        <span class="col-func">{{ f.label }}</span>
-        <span class="col-default shortcut-readonly">{{ displayKeys(f.defaultKeys) || '—' }}</span>
-        <span class="col-custom">
-          <button
-            class="shortcut-key"
-            :class="{ recording: recordingId === f.id }"
-            @click="startRecord(f.id, f.label)"
-          >
-            {{ recordingId === f.id ? '按下组合键…(Esc 取消, Backspace 清除)' : (settings.shortcuts[f.id]?.length ? displayKeys(settings.shortcuts[f.id]) : '未设置') }}
-          </button>
-        </span>
-      </div>
-
-      <!-- 引擎内置快捷键（知识模块） -->
-      <template v-if="props.module === 'knowledge'">
-        <div v-if="engineShortcuts.length === 0" class="shortcut-row">
-          <span class="col-func">编辑器内置快捷键将在打开知识模块文档后加载</span>
-          <span class="col-default"></span>
-          <span class="col-custom"></span>
-        </div>
-        <div v-for="s in engineShortcuts" :key="s.name" class="shortcut-row">
-          <span class="col-func">{{ engineShortcutLabels[s.name] || s.text || s.name }}</span>
-          <span class="col-default shortcut-readonly">{{ displayKeys(s.keys) }}</span>
+      <!-- 应用层功能（分组） -->
+      <template v-for="[group, items] in groupedFuncs" :key="group">
+        <div class="shortcut-group-title">{{ group }}</div>
+        <div v-for="f in items" :key="f.id" class="shortcut-row">
+          <span class="col-func">{{ f.label }}</span>
+          <span class="col-default shortcut-readonly">{{ displayKeys(f.defaultKeys) || '—' }}</span>
           <span class="col-custom">
             <button
               class="shortcut-key"
-              :class="{ recording: recordingId === 'engine.' + s.name }"
-              @click="startRecord('engine.' + s.name, s.text || s.name, true)"
+              :class="{ recording: recordingId === f.id }"
+              @click="startRecord(f.id, f.label)"
             >
-              {{ recordingId === 'engine.' + s.name ? '按下组合键…' : (settings.shortcuts['engine.' + s.name]?.length ? displayKeys(settings.shortcuts['engine.' + s.name]) : '未设置') }}
+              {{ recordingId === f.id ? '按下组合键…(Esc 取消, Backspace 清除)' : (settings.shortcuts[f.id]?.length ? displayKeys(settings.shortcuts[f.id]) : '未设置') }}
             </button>
           </span>
         </div>
+      </template>
+
+      <!-- 引擎内置快捷键（知识模块，分组） -->
+      <template v-if="props.module === 'knowledge'">
+        <div v-if="engineShortcuts.length === 0" class="shortcut-group-title">编辑器内置</div>
+        <template v-for="[group, items] in groupedEngine" :key="'e' + group">
+          <div class="shortcut-group-title">{{ group }}</div>
+          <div v-for="s in items" :key="s.name" class="shortcut-row">
+            <span class="col-func">{{ engineShortcutLabels[s.name] || s.text || s.name }}</span>
+            <span class="col-default shortcut-readonly">{{ displayKeys(s.keys) }}</span>
+            <span class="col-custom">
+              <button
+                class="shortcut-key"
+                :class="{ recording: recordingId === 'engine.' + s.name }"
+                @click="startRecord('engine.' + s.name, s.text || s.name, true)"
+              >
+                {{ recordingId === 'engine.' + s.name ? '按下组合键…' : (settings.shortcuts['engine.' + s.name]?.length ? displayKeys(settings.shortcuts['engine.' + s.name]) : '未设置') }}
+              </button>
+            </span>
+          </div>
+        </template>
       </template>
     </div>
   </div>
@@ -222,6 +246,14 @@ function defaultKeysOf(id: string): string[] {
   background: #faf9f7;
   font-weight: 600;
   color: var(--text-secondary);
+}
+.shortcut-group-title {
+  padding: 8px 12px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  background: #faf9f7;
+  border-bottom: 1px solid var(--border);
 }
 .col-func {
   flex: 1;

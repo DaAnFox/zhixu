@@ -106,17 +106,13 @@ function applyTypography(retry = 0) {
   }
 }
 
-/** 应用引擎级功能开关：全屏、迷你工具栏 */
+/** 应用引擎级功能开关：全屏 */
 function applyEngineOptions() {
   const editor = (document.querySelector('.ne-editor') as any)?.editor
   if (!editor?._option) return
   const fs = editor._option.fullscreen?._option
   if (fs) {
     fs.enable = settings.getValue('knowledge', 'fullscreen') === 'true'
-  }
-  const mt = editor._option.miniToolbar?._option
-  if (mt) {
-    mt.disabledItems = settings.getValue('knowledge', 'miniToolbar') === 'false' ? ['all'] : []
   }
 }
 

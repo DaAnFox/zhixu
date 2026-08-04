@@ -15,6 +15,7 @@ export interface EngineShortcut {
   name: string
   keys: string[] // win 格式：['ctrl','b']
   text: string
+  group?: string
 }
 
 /** 引擎快捷键 name → 中文功能名（引擎 text 是快捷键组合，需要翻译） */
@@ -68,46 +69,46 @@ export const engineShortcutLabels: Record<string, string> = {
 
 /** 引擎内置快捷键静态清单（win 键位格式），运行时枚举可覆盖刷新 */
 const ENGINE_SHORTCUT_DEFS: EngineShortcut[] = [
-  { name: 'alignmentLeft', keys: ['shift', 'ctrl', 'l'], text: '左对齐' },
-  { name: 'alignmentRight', keys: ['shift', 'ctrl', 'r'], text: '右对齐' },
-  { name: 'alignmentCenter', keys: ['shift', 'ctrl', 'c'], text: '居中' },
-  { name: 'alignmentJustify', keys: ['shift', 'ctrl', 'j'], text: '两端对齐' },
-  { name: 'bold', keys: ['ctrl', 'b'], text: '加粗' },
-  { name: 'italic', keys: ['ctrl', 'i'], text: '斜体' },
-  { name: 'underline', keys: ['ctrl', 'u'], text: '下划线' },
-  { name: 'strikethrough', keys: ['shift', 'ctrl', 'x'], text: '删除线' },
-  { name: 'clearFormat', keys: ['ctrl', '\\'], text: '清除格式' },
-  { name: 'code', keys: ['ctrl', 'e'], text: '行内代码' },
-  { name: 'formatPainter', keys: ['shift', 'ctrl', 's'], text: '格式刷' },
-  { name: 'paragraph', keys: ['alt', 'ctrl', '0'], text: '正文' },
-  { name: 'h1', keys: ['alt', 'ctrl', '1'], text: '标题 1' },
-  { name: 'h2', keys: ['alt', 'ctrl', '2'], text: '标题 2' },
-  { name: 'h3', keys: ['alt', 'ctrl', '3'], text: '标题 3' },
-  { name: 'h4', keys: ['alt', 'ctrl', '4'], text: '标题 4' },
-  { name: 'h5', keys: ['alt', 'ctrl', '5'], text: '标题 5' },
-  { name: 'h6', keys: ['alt', 'ctrl', '6'], text: '标题 6' },
-  { name: 'undo', keys: ['ctrl', 'z'], text: '撤销' },
-  { name: 'redo', keys: ['shift', 'ctrl', 'z'], text: '重做' },
-  { name: 'indent', keys: ['ctrl', ']'], text: '增加缩进' },
-  { name: 'outdent', keys: ['ctrl', '['], text: '减少缩进' },
-  { name: 'link', keys: ['ctrl', 'k'], text: '插入链接' },
-  { name: 'unorderedList', keys: ['shift', 'ctrl', '8'], text: '无序列表' },
-  { name: 'orderedList', keys: ['shift', 'ctrl', '7'], text: '有序列表' },
-  { name: 'taskList', keys: ['alt', 'ctrl', 't'], text: '任务列表' },
-  { name: 'quote', keys: ['shift', 'ctrl', 'u'], text: '引用' },
-  { name: 'save', keys: ['ctrl', 's'], text: '保存' },
-  { name: 'selectAll', keys: ['ctrl', 'a'], text: '全选' },
-  { name: 'slash', keys: ['ctrl', '/'], text: '插入卡片' },
-  { name: 'sup', keys: ['shift', 'ctrl', '.'], text: '上标' },
-  { name: 'sub', keys: ['shift', 'ctrl', ','], text: '下标' },
-  { name: 'bgColor', keys: ['alt', 'ctrl', 'h'], text: '背景颜色' },
-  { name: 'color', keys: ['alt', 'ctrl', 'c'], text: '字体颜色' },
-  { name: 'fontsizeIncrease', keys: ['alt', 'ctrl', '='], text: '字号加大' },
-  { name: 'fontsizeDecrease', keys: ['alt', 'ctrl', '-'], text: '字号减小' },
-  { name: 'hr', keys: ['alt', 'ctrl', 's'], text: '分割线' },
-  { name: 'lineHeightIncrease', keys: ['alt', 'ctrl', ']'], text: '行距加大' },
-  { name: 'lineHeightDecrease', keys: ['alt', 'ctrl', '['], text: '行距减小' },
-  { name: 'openSearchPanel', keys: ['shift', 'ctrl', 'f'], text: '查找替换' },
+  { name: 'bold', keys: ['ctrl', 'b'], text: '加粗', group: '文本样式' },
+  { name: 'italic', keys: ['ctrl', 'i'], text: '斜体', group: '文本样式' },
+  { name: 'underline', keys: ['ctrl', 'u'], text: '下划线', group: '文本样式' },
+  { name: 'strikethrough', keys: ['shift', 'ctrl', 'x'], text: '删除线', group: '文本样式' },
+  { name: 'clearFormat', keys: ['ctrl', '\\'], text: '清除格式', group: '文本样式' },
+  { name: 'code', keys: ['ctrl', 'e'], text: '行内代码', group: '文本样式' },
+  { name: 'formatPainter', keys: ['shift', 'ctrl', 's'], text: '格式刷', group: '文本样式' },
+  { name: 'sup', keys: ['shift', 'ctrl', '.'], text: '上标', group: '文本样式' },
+  { name: 'sub', keys: ['shift', 'ctrl', ','], text: '下标', group: '文本样式' },
+  { name: 'bgColor', keys: ['alt', 'ctrl', 'h'], text: '背景颜色', group: '文本样式' },
+  { name: 'color', keys: ['alt', 'ctrl', 'c'], text: '字体颜色', group: '文本样式' },
+  { name: 'fontsizeIncrease', keys: ['alt', 'ctrl', '='], text: '字号加大', group: '文本样式' },
+  { name: 'fontsizeDecrease', keys: ['alt', 'ctrl', '-'], text: '字号减小', group: '文本样式' },
+  { name: 'paragraph', keys: ['alt', 'ctrl', '0'], text: '正文', group: '标题' },
+  { name: 'h1', keys: ['alt', 'ctrl', '1'], text: '标题 1', group: '标题' },
+  { name: 'h2', keys: ['alt', 'ctrl', '2'], text: '标题 2', group: '标题' },
+  { name: 'h3', keys: ['alt', 'ctrl', '3'], text: '标题 3', group: '标题' },
+  { name: 'h4', keys: ['alt', 'ctrl', '4'], text: '标题 4', group: '标题' },
+  { name: 'h5', keys: ['alt', 'ctrl', '5'], text: '标题 5', group: '标题' },
+  { name: 'h6', keys: ['alt', 'ctrl', '6'], text: '标题 6', group: '标题' },
+  { name: 'alignmentLeft', keys: ['shift', 'ctrl', 'l'], text: '左对齐', group: '段落排版' },
+  { name: 'alignmentRight', keys: ['shift', 'ctrl', 'r'], text: '右对齐', group: '段落排版' },
+  { name: 'alignmentCenter', keys: ['shift', 'ctrl', 'c'], text: '居中', group: '段落排版' },
+  { name: 'alignmentJustify', keys: ['shift', 'ctrl', 'j'], text: '两端对齐', group: '段落排版' },
+  { name: 'indent', keys: ['ctrl', ']'], text: '增加缩进', group: '段落排版' },
+  { name: 'outdent', keys: ['ctrl', '['], text: '减少缩进', group: '段落排版' },
+  { name: 'unorderedList', keys: ['shift', 'ctrl', '8'], text: '无序列表', group: '段落排版' },
+  { name: 'orderedList', keys: ['shift', 'ctrl', '7'], text: '有序列表', group: '段落排版' },
+  { name: 'taskList', keys: ['alt', 'ctrl', 't'], text: '任务列表', group: '段落排版' },
+  { name: 'quote', keys: ['shift', 'ctrl', 'u'], text: '引用', group: '段落排版' },
+  { name: 'hr', keys: ['alt', 'ctrl', 's'], text: '分割线', group: '段落排版' },
+  { name: 'lineHeightIncrease', keys: ['alt', 'ctrl', ']'], text: '行距加大', group: '段落排版' },
+  { name: 'lineHeightDecrease', keys: ['alt', 'ctrl', '['], text: '行距减小', group: '段落排版' },
+  { name: 'undo', keys: ['ctrl', 'z'], text: '撤销', group: '文档操作' },
+  { name: 'redo', keys: ['shift', 'ctrl', 'z'], text: '重做', group: '文档操作' },
+  { name: 'save', keys: ['ctrl', 's'], text: '保存', group: '文档操作' },
+  { name: 'selectAll', keys: ['ctrl', 'a'], text: '全选', group: '文档操作' },
+  { name: 'link', keys: ['ctrl', 'k'], text: '插入链接', group: '文档操作' },
+  { name: 'slash', keys: ['ctrl', '/'], text: '插入卡片', group: '文档操作' },
+  { name: 'openSearchPanel', keys: ['shift', 'ctrl', 'f'], text: '查找替换', group: '文档操作' },
 ]
 
 /** 应用层动作执行器：functionId → 执行函数 */
@@ -160,11 +161,15 @@ export function loadEngineShortcuts(svc: any): EngineShortcut[] {
       const all = svc.getAllHotKeys()
       const entries = all && typeof all === 'object' && !Array.isArray(all) ? Object.entries(all) : []
       engineShortcuts = entries
-        .map(([name, info]: [string, any]) => ({
-          name,
-          keys: normalizeKeys(info?.keys || []),
-          text: info?.text || name,
-        }))
+        .map(([name, info]: [string, any]) => {
+          const def = ENGINE_SHORTCUT_DEFS.find(d => d.name === name)
+          return {
+            name,
+            keys: normalizeKeys(info?.keys || []),
+            text: info?.text || name,
+            group: def?.group,
+          }
+        })
         .filter(s => s.keys.length > 0)
     }
   } catch (e) {

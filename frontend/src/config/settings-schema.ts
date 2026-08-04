@@ -42,6 +42,8 @@ export interface SettingSection {
 export interface ShortcutFunction {
   id: string
   label: string
+  /** 分组（快捷键表格内分组标题） */
+  group: string
   /** 默认键位（Windows 修饰符: ctrl/alt/shift + 按键，如 ['ctrl','1']；无则 []） */
   defaultKeys: string[]
   /** 作用域：global 始终生效，module 仅对应模块激活时生效 */
@@ -52,30 +54,30 @@ export interface ShortcutFunction {
 
 /** 全局快捷键 */
 export const globalShortcuts: ShortcutFunction[] = [
-  { id: 'switchTodo', label: '切换到待办', defaultKeys: ['ctrl', '1'], scope: 'global' },
-  { id: 'switchDiary', label: '切换到日志', defaultKeys: ['ctrl', '2'], scope: 'global' },
-  { id: 'switchKnowledge', label: '切换到知识', defaultKeys: ['ctrl', '3'], scope: 'global' },
-  { id: 'switchSettings', label: '切换到设置', defaultKeys: ['ctrl', '4'], scope: 'global' },
-  { id: 'toggleWindow', label: '显示/隐藏窗口', defaultKeys: ['ctrl', 'shift', 'x'], scope: 'global' },
+  { id: 'switchTodo', label: '切换到待办', group: '模块切换', defaultKeys: ['ctrl', '1'], scope: 'global' },
+  { id: 'switchDiary', label: '切换到日志', group: '模块切换', defaultKeys: ['ctrl', '2'], scope: 'global' },
+  { id: 'switchKnowledge', label: '切换到知识', group: '模块切换', defaultKeys: ['ctrl', '3'], scope: 'global' },
+  { id: 'switchSettings', label: '切换到设置', group: '模块切换', defaultKeys: ['ctrl', '4'], scope: 'global' },
+  { id: 'toggleWindow', label: '显示/隐藏窗口', group: '窗口', defaultKeys: ['ctrl', 'shift', 'x'], scope: 'global' },
 ]
 
 /** 知识模块快捷键 */
 export const knowledgeShortcuts: ShortcutFunction[] = [
-  { id: 'editorSelectAll', label: '编辑器全选', defaultKeys: ['ctrl', 'a'], scope: 'module', module: 'knowledge' },
-  { id: 'editorScrollEnd', label: '滚动到文档末尾', defaultKeys: ['ctrl', 'end'], scope: 'module', module: 'knowledge' },
+  { id: 'editorSelectAll', label: '编辑器全选', group: '基础编辑', defaultKeys: ['ctrl', 'a'], scope: 'module', module: 'knowledge' },
+  { id: 'editorScrollEnd', label: '滚动到文档末尾', group: '基础编辑', defaultKeys: ['ctrl', 'end'], scope: 'module', module: 'knowledge' },
   // 字体颜色
-  { id: 'colorDefault', label: '恢复正文字体默认色', defaultKeys: ['alt', 'd'], scope: 'module', module: 'knowledge' },
-  { id: 'colorRed', label: '字体颜色·红色', defaultKeys: ['alt', 'r'], scope: 'module', module: 'knowledge' },
-  { id: 'colorYellow', label: '字体颜色·黄色', defaultKeys: ['alt', 'y'], scope: 'module', module: 'knowledge' },
-  { id: 'colorGreen', label: '字体颜色·绿色', defaultKeys: ['alt', 'g'], scope: 'module', module: 'knowledge' },
-  { id: 'colorBlue', label: '字体颜色·蓝色', defaultKeys: ['alt', 'b'], scope: 'module', module: 'knowledge' },
-  { id: 'colorPurple', label: '字体颜色·紫色', defaultKeys: ['alt', 'p'], scope: 'module', module: 'knowledge' },
+  { id: 'colorDefault', label: '恢复正文字体默认色', group: '字体颜色', defaultKeys: ['alt', 'd'], scope: 'module', module: 'knowledge' },
+  { id: 'colorRed', label: '字体颜色·红色', group: '字体颜色', defaultKeys: ['alt', 'r'], scope: 'module', module: 'knowledge' },
+  { id: 'colorYellow', label: '字体颜色·黄色', group: '字体颜色', defaultKeys: ['alt', 'y'], scope: 'module', module: 'knowledge' },
+  { id: 'colorGreen', label: '字体颜色·绿色', group: '字体颜色', defaultKeys: ['alt', 'g'], scope: 'module', module: 'knowledge' },
+  { id: 'colorBlue', label: '字体颜色·蓝色', group: '字体颜色', defaultKeys: ['alt', 'b'], scope: 'module', module: 'knowledge' },
+  { id: 'colorPurple', label: '字体颜色·紫色', group: '字体颜色', defaultKeys: ['alt', 'p'], scope: 'module', module: 'knowledge' },
   // 高亮背景色
-  { id: 'highlightYellow', label: '高亮·黄色', defaultKeys: ['ctrl', 'alt', 'y'], scope: 'module', module: 'knowledge' },
-  { id: 'highlightRed', label: '高亮·红色', defaultKeys: ['ctrl', 'alt', 'r'], scope: 'module', module: 'knowledge' },
-  { id: 'highlightGreen', label: '高亮·绿色', defaultKeys: ['ctrl', 'alt', 'g'], scope: 'module', module: 'knowledge' },
-  { id: 'highlightBlue', label: '高亮·蓝色', defaultKeys: ['ctrl', 'alt', 'b'], scope: 'module', module: 'knowledge' },
-  { id: 'highlightPink', label: '高亮·粉色', defaultKeys: ['ctrl', 'alt', 'p'], scope: 'module', module: 'knowledge' },
+  { id: 'highlightYellow', label: '高亮·黄色', group: '高亮颜色', defaultKeys: ['ctrl', 'alt', 'y'], scope: 'module', module: 'knowledge' },
+  { id: 'highlightRed', label: '高亮·红色', group: '高亮颜色', defaultKeys: ['ctrl', 'alt', 'r'], scope: 'module', module: 'knowledge' },
+  { id: 'highlightGreen', label: '高亮·绿色', group: '高亮颜色', defaultKeys: ['ctrl', 'alt', 'g'], scope: 'module', module: 'knowledge' },
+  { id: 'highlightBlue', label: '高亮·蓝色', group: '高亮颜色', defaultKeys: ['ctrl', 'alt', 'b'], scope: 'module', module: 'knowledge' },
+  { id: 'highlightPink', label: '高亮·粉色', group: '高亮颜色', defaultKeys: ['ctrl', 'alt', 'p'], scope: 'module', module: 'knowledge' },
 ]
 
 /** 全部应用层快捷键（按模块分组展示，含预留功能位） */
@@ -89,16 +91,16 @@ export const shortcutSections: { module: string; title: string; shortcuts: Short
     module: 'todo',
     title: '待办',
     shortcuts: [
-      { id: 'todoNew', label: '新建（预留）', defaultKeys: [], scope: 'module', module: 'todo' },
-      { id: 'todoSave', label: '保存（预留）', defaultKeys: [], scope: 'module', module: 'todo' },
+      { id: 'todoNew', label: '新建（预留）', group: '文档操作', defaultKeys: [], scope: 'module', module: 'todo' },
+      { id: 'todoSave', label: '保存（预留）', group: '文档操作', defaultKeys: [], scope: 'module', module: 'todo' },
     ],
   },
   {
     module: 'diary',
     title: '日志',
     shortcuts: [
-      { id: 'diaryNew', label: '新建（预留）', defaultKeys: [], scope: 'module', module: 'diary' },
-      { id: 'diarySave', label: '保存（预留）', defaultKeys: [], scope: 'module', module: 'diary' },
+      { id: 'diaryNew', label: '新建（预留）', group: '文档操作', defaultKeys: [], scope: 'module', module: 'diary' },
+      { id: 'diarySave', label: '保存（预留）', group: '文档操作', defaultKeys: [], scope: 'module', module: 'diary' },
     ],
   },
   {
@@ -106,8 +108,8 @@ export const shortcutSections: { module: string; title: string; shortcuts: Short
     title: '知识',
     shortcuts: [
       ...knowledgeShortcuts,
-      { id: 'knowledgeNewDoc', label: '新建文档（预留）', defaultKeys: [], scope: 'module', module: 'knowledge' },
-      { id: 'knowledgeSaveDoc', label: '保存文档（预留）', defaultKeys: [], scope: 'module', module: 'knowledge' },
+      { id: 'knowledgeNewDoc', label: '新建文档（预留）', group: '文档操作', defaultKeys: [], scope: 'module', module: 'knowledge' },
+      { id: 'knowledgeSaveDoc', label: '保存文档（预留）', group: '文档操作', defaultKeys: [], scope: 'module', module: 'knowledge' },
     ],
   },
 ]
@@ -148,7 +150,7 @@ export const settingsTree: { id: string; label: string; children: SettingsTreeNo
       { id: 'knowledge.slash', label: 'slash 快捷插入组件', module: 'knowledge', sectionKey: 'slashHidden' },
       { id: 'knowledge.toolbar', label: '编辑器工具栏', module: 'knowledge', sectionKey: 'toolbarHidden' },
       { id: 'knowledge.typography', label: '排版风格', module: 'knowledge', sectionKey: 'typography' },
-      { id: 'knowledge.editor', label: '编辑器', module: 'knowledge', items: ['darkMode', 'defaultFontSize', 'fullscreen', 'miniToolbar'] },
+      { id: 'knowledge.editor', label: '编辑器', module: 'knowledge', items: ['darkMode', 'defaultFontSize', 'fullscreen'] },
       { id: 'knowledge.shortcut', label: '快捷键', module: 'knowledge', shortcut: true },
     ],
   },
@@ -315,7 +317,6 @@ export const settingSections: SettingSection[] = [
         selectOptions: [12, 13, 14, 15, 16, 19, 22, 24, 29, 32, 40].map(v => ({ value: String(v), label: `${v}px` })),
       },
       { key: 'fullscreen', label: '全屏模式', description: '启用编辑器全屏按钮', type: 'boolean', booleanDefault: false },
-      { key: 'miniToolbar', label: '迷你工具栏', description: '选中文字时显示快捷格式工具栏', type: 'boolean', booleanDefault: true },
     ],
   },
 ]
