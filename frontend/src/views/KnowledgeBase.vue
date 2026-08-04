@@ -1906,6 +1906,13 @@ onUnmounted(() => {
   caret-color: #165dff !important;
 }
 
+/* 图片默认边框：与表格默认边框一致（1px solid #E7E9E8）。
+   加在 img 本身上，边框随图片尺寸缩放自然贴合（含拖拽调整大小）。 */
+.editor-layout :deep(img.ne-image) {
+  border: 1px solid #E7E9E8;
+  box-sizing: border-box;
+}
+
 /* 隐藏"返回文档"按钮 */
 .editor-layout :deep(.ne-editor-header) {
   display: none !important;
