@@ -1748,6 +1748,13 @@ onUnmounted(() => {
   margin-right: 220px !important;
 }
 
+/* slash 快捷插入面板：收敛高度（原引擎默认 600px 过高，与主流编辑器 400px 级对齐） */
+.editor-layout :deep(.ne-ui-slash-card-select-menu),
+.editor-layout :deep(.ne-ui-boundary-popover) {
+  height: 420px !important;
+  max-height: 420px !important;
+}
+
 /* 光标更醒目：亮蓝（块状 caret-shape 已按用户要求恢复默认细光标） */
 .editor-layout :deep(.ne-engine) {
   caret-color: #165dff !important;
