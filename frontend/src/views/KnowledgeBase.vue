@@ -246,6 +246,31 @@ function updateEmptyPlaceholder() {
   }
 }
 
+/**
+ * 列表末尾的"空列表项"中输入 / 时，自动转成普通段落再输入 /，
+ * 保证 slash 快捷插入面板正常弹出（引擎仅在段落内触发 slash）。
+ */
+function handleSlashInList(e: KeyboardEvent) {
+  if (e.key !== '/' || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
+  const target = e.target as HTMLElement | null
+  const engine = document.querySelector('.ne-engine')
+  if (!engine || !target || !engine.contains(target)) return
+  const block = getCaretBlock()
+  if (!block) return
+  const tag = block.tagName.toLowerCase()
+  const isListItem = tag.includes('oli') || tag.includes('ul') || tag.includes('li')
+  if (!isListItem) return
+  // 列表项文本可能包含引擎渲染的序号，取内容容器（.ne-oli-content）判断是否真正为空
+  const contentEl = (block as Element).querySelector('.ne-oli-content, ne-oli-c') || block
+  if ((contentEl.textContent || '').trim() !== '') return
+  // 不拦截默认输入：先同步转段落，/ 会自然输入到转换后的段落，引擎即可触发 slash
+  try {
+    editorRef.value?.setParagraphStyle('p')
+  } catch (err) {
+    console.error('[Editor] 空列表项转段落失败:', err)
+  }
+}
+
 /** 引擎实际滚动容器引用（滚动发生在 .ne-editor-wrap 内部，外层容器不滚动） */
 let scrollContainer: HTMLElement | null = null
 
@@ -943,6 +968,7 @@ onMounted(async () => {
   // 加载设置（slash 组件/工具栏显隐），完成后编辑器 onLoad 会自动应用
   await settings.load()
   applyToolbarHide()
+  document.addEventListener('keydown', handleSlashInList)
 
   // 注册快捷键动作：编辑器操作 + 字体/高亮颜色
   registerAction('editorSelectAll', selectAllInEditor)
@@ -990,6 +1016,7 @@ onMounted(async () => {
 // 组件卸载时清理键盘监听（防止跨组件泄漏）
 onUnmounted(() => {
   unbindScrollTracking()
+  document.removeEventListener('keydown', handleSlashInList)
   ;[
     'editorSelectAll', 'editorScrollEnd',
     'colorDefault', 'colorRed', 'colorYellow', 'colorGreen', 'colorBlue', 'colorPurple',

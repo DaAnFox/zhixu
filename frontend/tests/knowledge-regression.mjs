@@ -5,6 +5,7 @@
  *   R2 快速切换不串号、不产生重复 tab（bug3）
  *   R3 空段落输入 "/" 弹出 slash 面板（方案 B 基线）
  *   R4 切 tab 后编辑器自动聚焦（insert-card 按钮 enabled）
+ *   R6 列表末尾空列表项中输入 / → 自动转段落并弹出 slash 面板
  */
 import { chromium } from 'playwright';
 
@@ -207,6 +208,59 @@ async function main() {
   });
   check('R5 新建文档为空白', r5.engineLen === 0, `len=${r5.engineLen}`);
   check('R5 新建文档空段落显示占位符', r5.phVisible, `ph=${r5.phVisible}`);
+
+  // ── R6: 列表末尾空列表项中输入 / → 自动转段落并弹出 slash 面板 ──
+  await reset(page);
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('zhixu-mock-data'));
+    s.documents.push({
+      id: 'doc-list-r6', categoryId: 'cat-frontend', title: '列表文档R6',
+      content: '<div class="lake-content"><ol class="ne-ol"><li class="ne-li"><span class="ne-text">列表项内容</span></li></ol></div>',
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+    });
+    localStorage.setItem('zhixu-mock-data', JSON.stringify(s));
+  });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForTimeout(800);
+  frontendExpanded = false;
+  await openDocByTitle(page, '列表文档R6');
+  await page.waitForSelector('.ne-editor', { timeout: 15000 });
+  await page.waitForTimeout(2500);
+
+  // 点击列表项文本末尾 → End → Enter 新建空列表项 → 输入 /
+  const liPos = await page.evaluate(() => {
+    const engine = document.querySelector('.ne-engine');
+    const walker = document.createTreeWalker(engine, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const t = node.textContent || '';
+      if (t.includes('列表项内容')) {
+        node.parentElement.scrollIntoView({ block: 'center' });
+        const r = document.createRange();
+        r.setStart(node, t.length - 2);
+        r.setEnd(node, t.length - 1);
+        const rect = r.getBoundingClientRect();
+        return { x: rect.x + 2, y: rect.y + rect.height / 2 };
+      }
+    }
+    return null;
+  });
+  if (liPos) {
+    await page.mouse.click(liPos.x, liPos.y);
+    await page.waitForTimeout(300);
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(500);
+    await page.keyboard.type('/', { delay: 50 });
+    await page.waitForTimeout(1500);
+  }
+  const r6 = await page.evaluate(() => {
+    const m = document.querySelector('.ne-ui-slash-card-select-menu, [class*="slash-card-select"]');
+    return {
+      slashVisible: !!(m && getComputedStyle(m).display !== 'none' && m.getBoundingClientRect().width > 50)
+    };
+  });
+  check('R6 列表项输入 / 弹出 slash 面板', r6.slashVisible, JSON.stringify(r6));
 
   await browser.close();
   console.log(failures === 0 ? '\n全部通过' : `\n${failures} 项失败`);
