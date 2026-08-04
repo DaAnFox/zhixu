@@ -141,6 +141,39 @@ function updateEmptyPlaceholder() {
   }
 }
 
+/** 引擎实际滚动容器引用（滚动发生在 .ne-editor-wrap 内部，外层容器不滚动） */
+let scrollContainer: HTMLElement | null = null
+
+/** 查找引擎实际滚动容器：优先 .ne-editor-wrap，兜底找 .editor-scroll-wrap 内首个可滚动元素 */
+function findScroller(): HTMLElement | null {
+  const direct = document.querySelector<HTMLElement>('.ne-editor-wrap')
+  if (direct) return direct
+  const wrap = document.querySelector('.editor-scroll-wrap')
+  if (!wrap) return null
+  for (const el of Array.from(wrap.querySelectorAll<HTMLElement>('*'))) {
+    const style = getComputedStyle(el)
+    if (style.overflowY === 'auto' || style.overflowY === 'scroll') return el
+  }
+  return null
+}
+
+/** 绑定滚动跟踪：滚动时重算占位符位置，使其始终贴合光标所在段落 */
+function bindScrollTracking() {
+  unbindScrollTracking()
+  scrollContainer = findScroller()
+  if (scrollContainer) {
+    scrollContainer.addEventListener('scroll', updateEmptyPlaceholder, { passive: true })
+  }
+}
+
+/** 解绑滚动跟踪（组件卸载/重建时清理，防监听泄漏） */
+function unbindScrollTracking() {
+  if (scrollContainer) {
+    scrollContainer.removeEventListener('scroll', updateEmptyPlaceholder)
+    scrollContainer = null
+  }
+}
+
 /**
  * Ctrl+A 键盘拦截 handler（模块级引用，跨组件重建持久）
  *
@@ -456,6 +489,8 @@ function tryInjectPending() {
 function handleEditorLoad() {
   isEditorLoading.value = false
   editorLoaded = true
+  // 编辑器就绪后绑定滚动跟踪（占位符随内容滚动）
+  bindScrollTracking()
   tryInjectPending()
 
   // ── Ctrl+A 全选（capture 拦截 → 引擎 selectAll，模型同步）──
@@ -831,6 +866,7 @@ onMounted(async () => {
 
 // 组件卸载时清理键盘监听（防止跨组件泄漏）
 onUnmounted(() => {
+  unbindScrollTracking()
   const container = document.querySelector('.editor-scroll-wrap')
   if (container && keydownHandler) {
     container.removeEventListener('keydown', keydownHandler, { capture: true })
