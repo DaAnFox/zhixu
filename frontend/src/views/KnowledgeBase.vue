@@ -88,26 +88,26 @@ const isEditorEmpty = ref(false)
 
 /** 空文档提示的左侧位置（动态对齐引擎内容左缘，随布局变化更新） */
 const emptyTipLeft = ref<number | null>(null)
+/** 空文档提示的顶部位置（跟随光标所在空段落） */
+const emptyTipTop = ref<number | null>(null)
 
-/** 判断光标是否位于"空段落"：找到光标所在最近的块级元素，检查其可见文本是否为空 */
-function isCaretInEmptyParagraph(): boolean {
+/** 获取光标所在的块级内容元素（段落/标题/列表项等） */
+function getCaretBlock(): Element | null {
   const sel = window.getSelection()
-  if (!sel || !sel.rangeCount) return false
+  if (!sel || !sel.rangeCount) return null
   const container = sel.getRangeAt(0).startContainer
   const engine = document.querySelector('.ne-engine')
-  if (!engine || !engine.contains(container)) return false
+  if (!engine || !engine.contains(container)) return null
 
   // 向上找最近的块级内容元素（段落/标题/列表项等）
   const startEl: Element | null = container.nodeType === Node.ELEMENT_NODE
     ? (container as Element)
     : container.parentElement
-  if (!startEl) return false
+  if (!startEl) return null
 
   // 光标 anchor 落在引擎根容器：视为位于文档首个块
   if (startEl === engine) {
-    const firstBlock = engine.firstElementChild
-    if (!firstBlock) return true
-    return (firstBlock.textContent || '').trim() === ''
+    return engine.firstElementChild || null
   }
 
   let block = startEl.closest('ne-p, ne-h1, ne-h2, ne-h3, ne-h4, ne-h5, ne-h6, ne-li, [data-block]')
@@ -115,6 +115,12 @@ function isCaretInEmptyParagraph(): boolean {
     // 空文档/空段落：块可能是引擎直接子元素（如 SPAN.ne-b-filler）
     block = Array.from(engine.children).find(el => el === startEl || el.contains(startEl)) || null
   }
+  return block || null
+}
+
+/** 判断光标是否位于"空段落"：检查光标所在块级元素的可见文本是否为空 */
+function isCaretInEmptyParagraph(): boolean {
+  const block = getCaretBlock()
   if (!block) return false
   return (block.textContent || '').trim() === ''
 }
@@ -123,7 +129,19 @@ function isCaretInEmptyParagraph(): boolean {
 function updateEmptyTip() {
   // 切换/注入未完成时不判断（避免瞬时误判）
   if (isSwitching.value) return
-  isEditorEmpty.value = isCaretInEmptyParagraph()
+  const block = getCaretBlock()
+  const empty = !!block && (block.textContent || '').trim() === ''
+  isEditorEmpty.value = empty
+  // 提示位置跟随光标所在空段落
+  if (empty && block) {
+    const wrap = document.querySelector('.editor-scroll-wrap')
+    if (wrap) {
+      const br = block.getBoundingClientRect()
+      const wr = wrap.getBoundingClientRect()
+      emptyTipLeft.value = Math.round(br.x - wr.x)
+      emptyTipTop.value = Math.round(br.y - wr.y)
+    }
+  }
 }
 
 /** 计算引擎内容区左缘，让提示文字与正文内容对齐 */
@@ -1072,14 +1090,16 @@ onUnmounted(() => {
               @error="handleEditorError"
             />
             <!-- 空文档引导：提示用户输入 / 快速插入 -->
-            <div
+            <span
               v-if="isEditorEmpty && !isEditorLoading"
               class="editor-empty-tip"
-              :style="emptyTipLeft !== null ? { left: emptyTipLeft + 'px' } : {}"
+              :style="emptyTipLeft !== null && emptyTipTop !== null
+                ? { left: emptyTipLeft + 'px', top: emptyTipTop + 'px' }
+                : {}"
               @click="editorRef?.focusToStart()"
             >
               输入 / 唤起更多
-            </div>
+            </span>
           </div>
 
           <div v-if="isEditorLoading" class="editor-loading">
@@ -2016,7 +2036,10 @@ onUnmounted(() => {
 /* 空文档引导提示：左对齐占位文字，与正文内容左缘对齐（方案 B） */
 .editor-empty-tip {
   position: absolute;
-  top: 96px;
+  display: block;
+  height: 52px;
+  line-height: 52px;
+  padding-left: 4px;
   color: #999;
   font-size: 15px;
   font-weight: 400;
