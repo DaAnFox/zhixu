@@ -45,9 +45,10 @@ const floatToolbarEnabled = computed(() => settings.getValue('knowledge', 'float
 let toolbarHideStyleEl: HTMLStyleElement | null = null
 function applyToolbarHide() {
   const css = toolbarHideStyle.value
+  // 清理所有模块的工具栏隐藏样式（路由切换时避免旧模块残留互相影响）
+  document.querySelectorAll('[data-toolbar-hide]').forEach(el => el.remove())
+  toolbarHideStyleEl = null
   if (!css) {
-    toolbarHideStyleEl?.remove()
-    toolbarHideStyleEl = null
     return
   }
   if (!toolbarHideStyleEl) {

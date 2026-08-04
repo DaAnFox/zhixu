@@ -1,11 +1,15 @@
 <script lang="ts" setup>
-import {onMounted, ref, computed, watch, nextTick} from 'vue'
-import {useNotesStore} from '../stores/notes'
-import { SpeedTiptapEditor } from 'speed-tiptap-editor'
+import { onMounted, ref, computed, watch, nextTick, onUnmounted } from 'vue'
+import { useNotesStore } from '../stores/notes'
+import { useSettingsStore } from '../stores/settings'
+import { toolbarOptions } from '../config/settings-schema'
+import { YuqueRichText } from 'yuque-editor-core/vue'
+import type { YuqueEditorRef, UploadResult } from 'yuque-editor-core/editor'
 
 const store = useNotesStore()
+const settings = useSettingsStore()
 
-const editorRef = ref<InstanceType<typeof SpeedTiptapEditor> | null>(null)
+const editorRef = ref<YuqueEditorRef | null>(null)
 
 // UI state
 const renamingNotebook = ref<string | null>(null)
@@ -28,44 +32,201 @@ function isDefaultTitle(title: string | undefined, dateStr: string): boolean {
 
 // 编辑器内容
 const diaryContent = ref('')
-let saving = false
+let saveTimer: ReturnType<typeof setTimeout> | null = null
 
-function onContentUpdate(val: string) {
-  diaryContent.value = val
-  if (!saving && store.currentDiary && val && val !== '<p></p>') {
-    store.updateDiaryField('content', val)
+/** 编辑器内容变化：防抖保存到当前日记 */
+function handleEditorChange(value: string) {
+  diaryContent.value = value
+  if (!store.currentDiary) return
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    store.updateDiaryField('content', value)
+  }, 800)
+}
+
+/** 按日志设置生成隐藏工具栏按钮的 CSS 规则（与知识模块隔离，独立设置键 diary.toolbarHidden） */
+const toolbarHideStyle = computed(() => {
+  const hidden = new Set(settings.listFor('diary', 'toolbarHidden'))
+  const rules = toolbarOptions
+    .filter(o => hidden.has(o.name))
+    .map(o => `.ne-editor ${o.cssSelector} { display: none !important; }`)
+  return rules.length ? rules.join('\n') : ''
+})
+
+let toolbarHideStyleEl: HTMLStyleElement | null = null
+function applyToolbarHide() {
+  const css = toolbarHideStyle.value
+  // 清理所有模块的工具栏隐藏样式（路由切换时避免旧模块残留互相影响）
+  document.querySelectorAll('[data-toolbar-hide]').forEach(el => el.remove())
+  toolbarHideStyleEl = null
+  if (!css) {
+    return
+  }
+  if (!toolbarHideStyleEl) {
+    toolbarHideStyleEl = document.createElement('style')
+    toolbarHideStyleEl.dataset.toolbarHide = '1'
+    document.head.appendChild(toolbarHideStyleEl)
+  }
+  toolbarHideStyleEl.textContent = css
+}
+watch(toolbarHideStyle, applyToolbarHide)
+
+/** 日志 slash 弹窗组件过滤（独立设置键 diary.slashHidden） */
+function applySlashFilter() {
+  const editor = (document.querySelector('.ne-editor') as any)?.editor
+  const sl = editor?._option?.slash
+  if (!sl) return
+  const inner = (sl._option || sl) as any
+  if (typeof inner.filterOption !== 'function') return
+  inner.filterOption = (config: any) => {
+    if (!config || !Array.isArray(config.groups)) return config
+    const hidden = new Set(settings.listFor('diary', 'slashHidden'))
+    return {
+      ...config,
+      groups: config.groups
+        .map((g: any) => ({
+          ...g,
+          items: (g.items || []).filter((it: any) => !hidden.has(it?.name)),
+        }))
+        .filter((g: any) => (g.items || []).length > 0),
+    }
   }
 }
 
-// 截图粘贴支持：监听编辑器 DOM 的 paste 事件，将剪贴板图片转为 base64 插入
-onMounted(() => {
-  nextTick(() => {
-    const el = document.querySelector('.speed-tiptap-editor .ProseMirror') as HTMLElement
-    if (!el) return
-    el.addEventListener('paste', (e: ClipboardEvent) => {
-      const items = e.clipboardData?.items
-      if (!items) return
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i]
-        if (item.type.startsWith('image/')) {
-          e.preventDefault()
-          const file = item.getAsFile()
-          if (!file) return
-          const reader = new FileReader()
-          reader.onload = () => {
-            const base64 = reader.result as string
-            const editor = (editorRef.value as any)?.editor
-            if (editor) {
-              editor.chain().focus().setImage({ src: base64 }).run()
-            }
-          }
-          reader.readAsDataURL(file)
-          return
+/** slash 弹窗定位修正（与知识模块一致：引擎按 body 滚动计算，需补偿内部滚动容器） */
+let slashPosObserver: MutationObserver | null = null
+function fixSlashPopupPosition() {
+  const pop = document.querySelector<HTMLElement>('.ne-ui-boundary-popover')
+  if (!pop) return
+  const overlay = pop.offsetParent
+  if (!overlay) return
+  const engine = document.querySelector('.ne-engine')
+  let caretY: number | null = null
+  if (engine) {
+    const walker = document.createTreeWalker(engine, NodeFilter.SHOW_TEXT)
+    let node: Node | null
+    while ((node = walker.nextNode())) {
+      const t = node.textContent || ''
+      if (t.endsWith('/')) {
+        const range = document.createRange()
+        range.setStart(node, t.length - 1)
+        range.setEnd(node, t.length)
+        const rect = range.getBoundingClientRect()
+        caretY = rect.y + rect.height
+        break
+      }
+    }
+  }
+  if (caretY === null) return
+  const popH = pop.getBoundingClientRect().height
+  const overlayY = overlay.getBoundingClientRect().y
+  const toolbar = document.querySelector<HTMLElement>('.ne-ui')
+  const toolbarBottom = toolbar ? toolbar.getBoundingClientRect().bottom : 0
+  const spaceAbove = caretY - toolbarBottom - 8
+  const newTop = spaceAbove >= popH
+    ? caretY - popH - 8 - overlayY
+    : caretY + 8 - overlayY
+  pop.style.top = `${newTop}px`
+}
+
+function bindSlashPopupFix() {
+  slashPosObserver = new MutationObserver(() => {
+    if (document.querySelector('.ne-ui-boundary-popover')) {
+      requestAnimationFrame(fixSlashPopupPosition)
+    }
+  })
+  slashPosObserver.observe(document.body, { childList: true, subtree: true })
+}
+
+function handleEditorLoad() {
+  // 应用 slash 组件过滤（onLoad 时引擎实例可能未就绪，延迟设置）
+  setTimeout(() => {
+    applySlashFilter()
+  }, 500)
+  bindSlashPopupFix()
+}
+
+function handleEditorError(error: Error) {
+  console.error('[YuqueEditor] Error:', error)
+}
+
+/** 图片上传回调 - 压缩图片后以 base64 内嵌（与知识模块一致） */
+async function handleUploadImage(params: {
+  type: 'url' | 'file' | 'base64'
+  data: string | File
+}): Promise<{ url: string; size: number; filename?: string }> {
+  try {
+    let sourceImage: HTMLImageElement
+    let mimeType = 'image/png'
+    let originalSize = 0
+
+    if (params.type === 'url') {
+      return { url: params.data as string, size: 0 }
+    }
+
+    let dataUrl: string
+    if (params.type === 'file') {
+      const file = params.data as File
+      mimeType = file.type
+      originalSize = file.size
+      dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result as string)
+        reader.onerror = reject
+        reader.readAsDataURL(file)
+      })
+    } else {
+      dataUrl = params.data as string
+      originalSize = Math.round((dataUrl.length - 22) * 3 / 4)
+      if (dataUrl.startsWith('data:image/')) {
+        const end = dataUrl.indexOf(';')
+        if (end > 0) {
+          mimeType = dataUrl.substring(5, end)
         }
       }
-    })
+    }
+
+    if (originalSize < 500 * 1024) {
+      return { url: dataUrl, size: originalSize }
+    }
+
+    sourceImage = await loadImage(dataUrl)
+    const MAX_WIDTH = 1920
+    const QUALITY = 0.8
+    let targetWidth = sourceImage.naturalWidth
+    let targetHeight = sourceImage.naturalHeight
+    if (targetWidth > MAX_WIDTH) {
+      targetHeight = Math.round(targetHeight * (MAX_WIDTH / targetWidth))
+      targetWidth = MAX_WIDTH
+    }
+    const canvas = document.createElement('canvas')
+    canvas.width = targetWidth
+    canvas.height = targetHeight
+    const ctx = canvas.getContext('2d')!
+    const outputFormat = mimeType === 'image/png' ? 'image/png' : 'image/jpeg'
+    if (outputFormat === 'image/jpeg') {
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, targetWidth, targetHeight)
+    }
+    ctx.drawImage(sourceImage, 0, 0, targetWidth, targetHeight)
+    const compressedUrl = canvas.toDataURL(outputFormat, outputFormat === 'image/jpeg' ? QUALITY : undefined)
+    const compressedSize = Math.round((compressedUrl.length - 22) * 3 / 4)
+    return { url: compressedUrl, size: compressedSize }
+  } catch (e) {
+    console.error('[UploadImage] 压缩失败，使用原图:', e)
+    return { url: params.data as string, size: 0 }
+  }
+}
+
+/** 加载图片到 HTMLImageElement */
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = reject
+    img.src = src
   })
-})
+}
 
 // Calendar helpers
 const today = new Date()
@@ -107,14 +268,14 @@ const weekDays = ['一', '二', '三', '四', '五', '六', '日']
 // Watch diary changes to update editor content
 watch(() => store.currentDiary, async (diary) => {
   if (diary) {
-    saving = true
     diaryContent.value = diary.content || ''
     await nextTick()
-    saving = false
   }
 }, {immediate: false})
 
 onMounted(async () => {
+  await settings.load()
+  applyToolbarHide()
   await store.loadNotebooks()
   if (store.activeNotebookId) {
     await store.loadDiaryDates()
@@ -122,12 +283,16 @@ onMounted(async () => {
     await store.loadTags()
     // Sync editor content
     if (store.currentDiary) {
-      saving = true
       diaryContent.value = store.currentDiary.content || ''
       await nextTick()
-      saving = false
     }
   }
+})
+
+onUnmounted(() => {
+  slashPosObserver?.disconnect()
+  slashPosObserver = null
+  if (saveTimer) clearTimeout(saveTimer)
 })
 
 async function onCreateNotebook() {
@@ -293,12 +458,24 @@ async function toggleDiaryTag(tag: string) {
             </div>
             <p v-if="!editingTitle && isDefaultTitle(store.currentDiary?.title, store.currentDate)" class="text-caption text-[11px]">点击标题可自定义</p>
           </div>
-          <!-- Editor content (SmoEditor) -->
-          <div class="flex-1 overflow-y-auto px-6 py-4" style="min-width: 0;">
-            <SpeedTiptapEditor ref="editorRef" preset="lite" v-model:content="diaryContent" @update:content="onContentUpdate"
-                       :exclude-keys="['undo', 'redo', 'fontSize', 'file', 'taskList', 'emoji']"
-                       :text-bubble-menu="{ items: ['bold', 'italic', 'underline', 'strike', 'fontSize', 'textColor', 'backgroundColor'] }"
-                       placeholder="记录今天的内容..." />
+          <!-- 日记编辑器（与知识模块同引擎：自带顶部工具栏与 slash 快捷插入） -->
+          <div class="flex-1 overflow-hidden" style="min-width: 0;">
+            <div class="editor-layout h-full">
+              <YuqueRichText
+                v-if="store.currentDiary"
+                :key="store.currentDiary.id"
+                ref="editorRef"
+                :value="diaryContent"
+                :show-toolbar="true"
+                :show-toc="false"
+                :paragraph-spacing="true"
+                :upload-image="handleUploadImage"
+                scheme="text/html"
+                @change="handleEditorChange"
+                @load="handleEditorLoad"
+                @error="handleEditorError"
+              />
+            </div>
           </div>
           <!-- Tags selector -->
           <div class="px-6 py-3 shrink-0 border-t" style="border-color: var(--border); background: var(--card);">
@@ -422,8 +599,59 @@ async function toggleDiaryTag(tag: string) {
   background: #fff;
 }
 
-/* SmoEditor 样式由其 CSS 文件自动管理 */
-/* 编辑器工具栏换行 — 针对 ant-design 组件 */
-:deep(.ant-space) { flex-wrap: wrap !important; }
-:deep(.ant-space .ant-space-item) { flex-shrink: 0; }
+/* 编辑器布局：引擎内部滚动，工具栏吸顶 */
+.editor-layout {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.editor-layout :deep(.ne-editor) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.editor-layout :deep(.ne-editor-box) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.editor-layout :deep(.ne-editor-wrap) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto !important;
+}
+.editor-layout :deep(.ne-ui) {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 100 !important;
+  background: #fff !important;
+  height: 42px !important;
+  min-height: 42px !important;
+  border-bottom: 1px solid #e1e4e8 !important;
+}
+.editor-layout :deep(.ne-ui-toolbar) {
+  height: 42px !important;
+  min-height: 42px !important;
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+}
+/* slash 面板：收敛高度 + 层级高于工具栏 */
+.editor-layout :deep(.ne-ui-slash-card-select-menu),
+.editor-layout :deep(.ne-ui-boundary-popover) {
+  height: 420px !important;
+  max-height: 420px !important;
+}
+.editor-layout :deep(.ne-slash-overlay),
+.editor-layout :deep(.ne-ui-boundary-popover) {
+  z-index: 200 !important;
+}
+/* 图片默认边框（与表格边框一致） */
+.editor-layout :deep(img.ne-image) {
+  border: 1px solid #E7E9E8;
+  box-sizing: border-box;
+}
 </style>

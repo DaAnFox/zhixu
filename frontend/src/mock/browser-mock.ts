@@ -20,19 +20,46 @@ interface MockDocument {
   createdAt: string
   updatedAt: string
 }
+interface MockNotebook {
+  id: string
+  name: string
+  status: 'open' | 'closed'
+  createdAt: string
+  sortOrder: number
+}
+interface MockDiary {
+  id: string
+  notebookId: string
+  date: string
+  title: string
+  content: string
+  weather?: string
+  mood?: string
+  tags: string[]
+  createdAt: string
+  updatedAt: string
+}
 
 const STORAGE_KEY = 'zhixu-mock-data'
 
 interface MockStore {
   categories: MockCategory[]
   documents: MockDocument[]
+  notebooks: MockNotebook[]
+  diaries: MockDiary[]
 }
 
 // ── 持久化 ──
 function loadStore(): MockStore {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) return JSON.parse(raw)
+    if (raw) {
+      const s = JSON.parse(raw)
+      // 兼容旧数据：补充笔记字段
+      if (!Array.isArray(s.notebooks)) s.notebooks = []
+      if (!Array.isArray(s.diaries)) s.diaries = []
+      return s
+    }
   } catch {
     // 损坏数据忽略
   }
@@ -179,6 +206,10 @@ effect(() => {
         updatedAt: now,
       },
     ],
+    notebooks: [
+      { id: 'nb-default', name: '默认笔记本', status: 'open', createdAt: now, sortOrder: 0 },
+    ],
+    diaries: [],
   }
   saveStore(store)
   return store
@@ -330,19 +361,68 @@ const mockApp = {
   UpdateTask: () => Promise.resolve(),
   DeleteTask: () => Promise.resolve(),
   AddFollowUp: () => Promise.resolve({ id: uuid() }),
-  CreateNotebook: () => Promise.resolve({ id: uuid(), name: '', status: 'open', createdAt: new Date().toISOString(), sortOrder: 0 }),
-  ListNotebooks: () => Promise.resolve([]),
-  UpdateNotebookStatus: () => Promise.resolve(),
-  RenameNotebook: () => Promise.resolve(),
-  DeleteNotebook: () => Promise.resolve(),
-  GetOrCreateDiary: () => Promise.resolve({ id: uuid() }),
-  UpdateDiary: () => Promise.resolve(),
-  ListDiariesByNotebook: () => Promise.resolve([]),
-  ListDiariesByTag: () => Promise.resolve([]),
-  ListDiaryDates: () => Promise.resolve([]),
-  AddDiaryTag: () => Promise.resolve(),
-  RemoveDiaryTag: () => Promise.resolve(),
-  ListDiaryTags: () => Promise.resolve([]),
+  CreateNotebook: (name: string) => {
+    const nb: MockNotebook = { id: uuid(), name, status: 'open', createdAt: new Date().toISOString(), sortOrder: store.notebooks.length }
+    store.notebooks.push(nb)
+    saveStore(store)
+    return Promise.resolve({ ...nb })
+  },
+  ListNotebooks: () => Promise.resolve(store.notebooks.filter(n => n.status === 'open').map(n => ({ ...n }))),
+  UpdateNotebookStatus: (id: string, status: 'open' | 'closed') => {
+    const nb = store.notebooks.find(n => n.id === id)
+    if (nb) { nb.status = status; saveStore(store) }
+    return Promise.resolve()
+  },
+  RenameNotebook: (id: string, name: string) => {
+    const nb = store.notebooks.find(n => n.id === id)
+    if (nb) { nb.name = name; saveStore(store) }
+    return Promise.resolve()
+  },
+  DeleteNotebook: (id: string) => {
+    store.notebooks = store.notebooks.filter(n => n.id !== id)
+    store.diaries = store.diaries.filter(d => d.notebookId !== id)
+    saveStore(store)
+    return Promise.resolve()
+  },
+  GetOrCreateDiary: (notebookId: string, date: string) => {
+    let d = store.diaries.find(x => x.notebookId === notebookId && x.date === date)
+    if (!d) {
+      const now = new Date().toISOString()
+      d = { id: uuid(), notebookId, date, title: '', content: '', tags: [], createdAt: now, updatedAt: now }
+      store.diaries.push(d)
+      saveStore(store)
+    }
+    return Promise.resolve({ ...d })
+  },
+  UpdateDiary: (id: string, updates: Record<string, unknown>) => {
+    const d = store.diaries.find(x => x.id === id)
+    if (d) { Object.assign(d, updates, { updatedAt: new Date().toISOString() }); saveStore(store) }
+    return Promise.resolve()
+  },
+  ListDiariesByNotebook: (notebookId: string) => Promise.resolve(store.diaries.filter(d => d.notebookId === notebookId).map(d => ({ ...d }))),
+  ListDiariesByTag: (notebookId: string, tag: string) => Promise.resolve(store.diaries.filter(d => d.notebookId === notebookId && d.tags.includes(tag)).map(d => ({ ...d }))),
+  ListDiaryDates: (notebookId: string) => Promise.resolve(store.diaries.filter(d => d.notebookId === notebookId).map(d => d.date)),
+  AddDiaryTag: (notebookId: string, name: string) => {
+    for (const d of store.diaries) {
+      if (d.notebookId === notebookId && !d.tags.includes(name)) d.tags.push(name)
+    }
+    saveStore(store)
+    return Promise.resolve()
+  },
+  RemoveDiaryTag: (notebookId: string, name: string) => {
+    for (const d of store.diaries) {
+      if (d.notebookId === notebookId) d.tags = d.tags.filter(t => t !== name)
+    }
+    saveStore(store)
+    return Promise.resolve()
+  },
+  ListDiaryTags: (notebookId: string) => {
+    const tags = new Set<string>()
+    for (const d of store.diaries) {
+      if (d.notebookId === notebookId) for (const t of d.tags) tags.add(t)
+    }
+    return Promise.resolve(Array.from(tags))
+  },
 }
 
 export function setupBrowserMock() {

@@ -141,7 +141,11 @@ export const settingsTree: { id: string; label: string; children: SettingsTreeNo
   {
     id: 'diary',
     label: '日志',
-    children: [{ id: 'diary.shortcut', label: '快捷键', module: 'diary', shortcut: true }],
+    children: [
+      { id: 'diary.slash', label: 'slash 快捷插入组件', module: 'diary', sectionKey: 'slashHidden' },
+      { id: 'diary.toolbar', label: '编辑器工具栏', module: 'diary', sectionKey: 'toolbarHidden' },
+      { id: 'diary.shortcut', label: '快捷键', module: 'diary', shortcut: true },
+    ],
   },
   {
     id: 'knowledge',
@@ -269,7 +273,20 @@ export const settingSections: SettingSection[] = [
   {
     module: 'diary',
     title: '日志',
-    items: [],
+    items: [
+      {
+        key: 'slashHidden',
+        label: 'slash 快捷插入组件',
+        description: '控制输入 / 弹出的插入面板中显示哪些组件',
+        options: slashComponentOptions,
+      },
+      {
+        key: 'toolbarHidden',
+        label: '编辑器工具栏按钮',
+        description: '控制日志模块编辑器顶部工具栏显示哪些按钮',
+        options: toolbarOptions,
+      },
+    ],
   },
   {
     module: 'knowledge',
