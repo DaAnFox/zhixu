@@ -150,7 +150,7 @@ export const settingsTree: { id: string; label: string; children: SettingsTreeNo
       { id: 'knowledge.slash', label: 'slash 快捷插入组件', module: 'knowledge', sectionKey: 'slashHidden' },
       { id: 'knowledge.toolbar', label: '编辑器工具栏', module: 'knowledge', sectionKey: 'toolbarHidden' },
       { id: 'knowledge.typography', label: '排版风格', module: 'knowledge', sectionKey: 'typography' },
-      { id: 'knowledge.editor', label: '编辑器', module: 'knowledge', items: ['darkMode', 'defaultFontSize', 'fullscreen'] },
+      { id: 'knowledge.editor', label: '编辑器', module: 'knowledge', items: ['darkMode', 'defaultFontSize', 'fullscreen', 'floatToolbar'] },
       { id: 'knowledge.shortcut', label: '快捷键', module: 'knowledge', shortcut: true },
     ],
   },
@@ -317,6 +317,7 @@ export const settingSections: SettingSection[] = [
         selectOptions: [12, 13, 14, 15, 16, 19, 22, 24, 29, 32, 40].map(v => ({ value: String(v), label: `${v}px` })),
       },
       { key: 'fullscreen', label: '全屏模式', description: '启用编辑器全屏按钮', type: 'boolean', booleanDefault: false },
+      { key: 'floatToolbar', label: '选中文字浮动工具栏', description: '选中文字后显示浮动格式工具条（加粗/颜色/高亮等），类似幕布', type: 'boolean', booleanDefault: true },
     ],
   },
 ]

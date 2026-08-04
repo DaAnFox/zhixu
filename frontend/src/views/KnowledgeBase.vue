@@ -6,6 +6,7 @@ import { toolbarOptions } from '../config/settings-schema'
 import { registerAction, unregisterAction, loadEngineShortcuts } from '../utils/shortcut-manager'
 import { YuqueRichText } from 'yuque-editor-core/vue'
 import type { YuqueEditorRef, UploadResult } from 'yuque-editor-core/editor'
+import FloatToolbar from '../components/FloatToolbar.vue'
 import {
   FileAddOutlined,
   SearchOutlined,
@@ -36,6 +37,9 @@ const editorFontSize = computed(() => {
   const v = Number(settings.getValue('knowledge', 'defaultFontSize'))
   return v >= 12 && v <= 40 ? v : 15
 })
+
+/** 选中文字浮动工具栏开关（默认开启） */
+const floatToolbarEnabled = computed(() => settings.getValue('knowledge', 'floatToolbar') !== 'false')
 
 /** 注入/更新隐藏工具栏按钮的样式（Vue 模板不允许 <style> 标签，用 JS 维护） */
 let toolbarHideStyleEl: HTMLStyleElement | null = null
@@ -1239,6 +1243,13 @@ onUnmounted(() => {
                 : {}"
             >输入 / 唤起更多</span>
           </div>
+
+          <!-- 选中文字浮动格式工具栏（独立组件，fixed 定位不侵入引擎 DOM） -->
+          <FloatToolbar
+            v-if="store.activeTabId && floatToolbarEnabled"
+            :editor-ref="editorRef"
+            :dark="editorDarkMode"
+          />
 
           <div v-if="isEditorLoading" class="editor-loading">
             <div class="loading-spinner"></div>
