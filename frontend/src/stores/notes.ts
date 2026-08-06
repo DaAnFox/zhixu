@@ -2,25 +2,52 @@ import {defineStore} from 'pinia'
 import {ref, computed} from 'vue'
 import {
   CreateNotebook, ListNotebooks, UpdateNotebookStatus, RenameNotebook, DeleteNotebook,
-  GetOrCreateDiary, UpdateDiary, ListDiariesByNotebook, ListDiariesByTag, ListDiaryDates,
+  FindDiary, CreateDiary, UpdateDiary, ListDiariesByNotebook, ListDiariesByTag,
+  DeleteDiary,
   AddDiaryTag, RemoveDiaryTag, ListDiaryTags,
 } from '../../wailsjs/go/main/App'
 import type {data} from '../../wailsjs/go/models'
 
+/**
+ * 判断日记是否为空：判空唯一标准是正文（content）剥离 HTML 后无可见字符。
+ * 标题不参与判空（只有标题没有正文视为空）。
+ * 标签不参与判空（带标签但正文空仍视为空）。
+ */
+export function isEmptyDiary(d: data.Diary): boolean {
+  const tmp = document.createElement('div')
+  tmp.innerHTML = d.content || ''
+  return !(tmp.textContent || '').trim()
+}
+
 export const useNotesStore = defineStore('notes', () => {
   const notebooks = ref<data.Notebook[]>([])
   const activeNotebookId = ref<string | null>(null)
-  const viewMode = ref<'calendar' | 'tag'>('calendar')
+
+  // 固定三个账本（PRD：工作/学习/生活，不允许新增）
+  const LEDGER_NAMES = ['工作', '学习', '生活']
+  const ledgers = computed(() =>
+    LEDGER_NAMES
+      .map(name => notebooks.value.find(n => n.name === name))
+      .filter((n): n is data.Notebook => !!n)
+  )
 
   // Calendar
   const currentDate = ref(new Date().toISOString().slice(0, 10))
-  const diaryDates = ref<string[]>([])
   const currentDiary = ref<data.Diary | null>(null)
 
   // Tags
   const tags = ref<string[]>([])
   const selectedTag = ref<string | null>(null)
   const tagDiaries = ref<data.Diary[]>([])
+
+  // 全量日记（搜索 / 树模式数据源，已过滤空日记）
+  const allDiaries = ref<data.Diary[]>([])
+
+  // diaryDates 从 allDiaries（已过滤空日记）派生，避免重复全量查询
+  // 自动跟随 allDiaries 变化，调用处无需手动刷新
+  const diaryDates = computed(() =>
+    allDiaries.value.map(d => d.date).sort((a, b) => (a < b ? -1 : 1))
+  )
 
   const activeNotebook = computed(() => notebooks.value.find(n => n.id === activeNotebookId.value) || null)
   const openNotebooks = computed(() => notebooks.value.filter(n => n.status === 'open'))
@@ -30,9 +57,24 @@ export const useNotesStore = defineStore('notes', () => {
   async function loadNotebooks() {
     const list = await ListNotebooks()
     notebooks.value = list || []
+    // 清理额外笔记本：只保留 工作/学习/生活 三个账本（DeleteNotebook 级联删日记与标签）
+    const extra = notebooks.value.filter(n => !LEDGER_NAMES.includes(n.name))
+    for (const n of extra) {
+      await DeleteNotebook(n.id)
+    }
+    if (extra.length > 0) {
+      notebooks.value = notebooks.value.filter(n => LEDGER_NAMES.includes(n.name))
+    }
+    // 确保 工作/学习/生活 三个账本存在（缺失则自动创建，真实环境由 seed 提供）
+    for (const name of LEDGER_NAMES) {
+      if (!notebooks.value.some(n => n.name === name)) {
+        const nb = await CreateNotebook(name)
+        if (nb) notebooks.value.push(nb)
+      }
+    }
     if (!activeNotebookId.value && list.length > 0) {
       activeNotebookId.value = list[0].id
-      await loadDiaryDates()
+      await loadAllDiaries()   // diaryDates 由 computed 自动派生
     }
   }
 
@@ -62,37 +104,139 @@ export const useNotesStore = defineStore('notes', () => {
     if (n) n.status = 'open'
   }
 
-  function selectNotebook(id: string) {
+  // 切换序号：selectNotebook 是异步流程，快速来回切换账本时后完成的旧调用
+  // 可能覆盖新账本的 currentDiary/allDiaries，造成"数据串台"。
+  // 每次切换递增序号，异步恢复后校验：过期结果直接丢弃（同 KnowledgeBase.vue 思路）。
+  let notebookSwitchSeq = 0
+
+  async function selectNotebook(id: string) {
+    const seq = ++notebookSwitchSeq
     activeNotebookId.value = id
-    loadDiaryDates()
-    loadTags()
-    loadDiary()
+    await loadTags()
+    if (seq !== notebookSwitchSeq) return
+    await loadDiary()
+    if (seq !== notebookSwitchSeq) return
+    await loadAllDiaries()
   }
 
   // ── Calendar ──
-  async function loadDiaryDates() {
-    if (!activeNotebookId.value) return
-    const dates = await ListDiaryDates(activeNotebookId.value)
-    diaryDates.value = dates || []
-  }
-
   async function loadDiary() {
     if (!activeNotebookId.value) return
-    const d = await GetOrCreateDiary(activeNotebookId.value, currentDate.value)
-    currentDiary.value = d
+    // 只查询，不自动创建空日记
+    const d = await FindDiary(activeNotebookId.value, currentDate.value)
+    currentDiary.value = d || null
+  }
+
+  /**
+   * 确保指定日期有日记记录：
+   * - 已有日记（含空日记）→ 直接返回
+   * - 无日记 → 创建空日记（支持补写历史日期）
+   * 用于 onMounted（今天）和点击日历历史日期。
+   */
+  async function ensureDiaryForDate(date: string): Promise<data.Diary | null> {
+    if (!activeNotebookId.value) return null
+    currentDate.value = date
+    const existing = await FindDiary(activeNotebookId.value, date)
+    if (existing) {
+      currentDiary.value = existing
+      return existing
+    }
+    const d = await CreateDiary(activeNotebookId.value, date, '')
+    if (d) {
+      currentDiary.value = d
+      // 不刷新 allDiaries：空日记会被过滤，刷新无意义；
+      // 待用户输入正文后由 saveDiaryContent 触发刷新，computed 自动更新 diaryDates
+    }
+    return d
+  }
+
+  /** 进入日志模块时确保今天有日记（无则创建空日记） */
+  async function ensureTodayDiary(): Promise<void> {
+    const today = new Date().toISOString().slice(0, 10)
+    await ensureDiaryForDate(today)
+  }
+
+  /**
+   * 确保当前日期有日记记录（用户输入内容时调用）。
+   * 若已有日记直接返回；若没有则创建一篇新日记。
+   */
+  async function ensureDiary(): Promise<data.Diary | null> {
+    if (!activeNotebookId.value) return null
+    if (currentDiary.value) return currentDiary.value
+    const d = await CreateDiary(activeNotebookId.value, currentDate.value, '')
+    if (d) {
+      currentDiary.value = d
+      // 新日记创建后刷新全量日记（含空日记会被过滤），diaryDates 由 computed 自动派生
+      await loadAllDiaries()
+    }
+    return d
+  }
+
+  /** 加载当前笔记本全部日记（按日期倒序，过滤空日记；diaryDates 由 computed 派生） */
+  async function loadAllDiaries() {
+    if (!activeNotebookId.value) return
+    const list = await ListDiariesByNotebook(activeNotebookId.value)
+    allDiaries.value = (list || [])
+      .filter(d => !isEmptyDiary(d))
+      .sort((a, b) => (a.date > b.date ? -1 : 1))
   }
 
   async function selectDate(date: string) {
-    currentDate.value = date
-    await loadDiary()
+    await ensureDiaryForDate(date)
   }
 
   async function updateDiaryField(field: string, value: any) {
-    if (!currentDiary.value) return
-    await UpdateDiary(currentDiary.value.id, {[field]: value})
-    if (currentDiary.value) {
-      (currentDiary.value as any)[field] = value
+    const diary = currentDiary.value
+    if (!diary) return
+    await UpdateDiary(diary.id, {[field]: value})
+    ;(diary as any)[field] = value
+    // 同步全量日记（左侧日期树/标签树数据源），保证标题等修改即时反映
+    const inAll = allDiaries.value.find(d => d.id === diary.id)
+    if (inAll) {
+      (inAll as any)[field] = value
     }
+  }
+
+  /**
+   * 按指定 id 保存日记内容（防抖 flush 专用）。
+   * 不读 currentDiary：失焦/切换日记后 currentDiary 可能已指向新日记，
+   * 此时落盘旧日记必须用快照里的 diaryId，否则会写错对象。
+   */
+  async function saveDiaryContent(diaryId: string, content: string) {
+    await UpdateDiary(diaryId, { content })
+    // Go 侧规则：内容为空时会删除日记，前端需要同步清理
+    const tmp = document.createElement('div')
+    tmp.innerHTML = content
+    const plainText = (tmp.textContent || '').trim()
+    if (!plainText) {
+      if (currentDiary.value?.id === diaryId) {
+        currentDiary.value = null
+      }
+      allDiaries.value = allDiaries.value.filter(d => d.id !== diaryId)
+      // diaryDates 由 computed 自动派生，无需手动刷新
+      return
+    }
+    const diary = currentDiary.value
+    if (diary && diary.id === diaryId) {
+      diary.content = content
+    }
+    const inAll = allDiaries.value.find(d => d.id === diaryId)
+    if (inAll) {
+      inAll.content = content
+    }
+  }
+
+  /** 物理删除单篇日记，删除后刷新标签/全量树（diaryDates 由 computed 派生） */
+  async function removeDiary(id: string) {
+    await DeleteDiary(id)
+    allDiaries.value = allDiaries.value.filter(d => d.id !== id)
+    // 删除的是当前编辑的日记：清空 currentDiary，编辑器 v-if 失效回到空态。
+    // 不调用 loadDiary() —— 空日记不应自动创建，用户重新输入内容时才创建。
+    if (currentDiary.value?.id === id) {
+      currentDiary.value = null
+    }
+    await loadTags()
+    await loadAllDiaries()
   }
 
   // ── Tags ──
@@ -108,9 +252,38 @@ export const useNotesStore = defineStore('notes', () => {
     await loadTags()
   }
 
+  /** 重命名标签：更新标签表 + 所有引用该标签的日记 */
+  async function renameTag(oldTag: string, newTag: string) {
+    if (!activeNotebookId.value) return
+    const clean = newTag.trim()
+    if (!clean || clean === oldTag) return
+    await RemoveDiaryTag(activeNotebookId.value, oldTag)
+    await AddDiaryTag(activeNotebookId.value, clean)
+    for (const d of allDiaries.value) {
+      if ((d.tags || []).includes(oldTag)) {
+        const tags = [...(d.tags || [])].filter(t => t !== oldTag)
+        if (!tags.includes(clean)) tags.push(clean)
+        tags.sort()
+        await UpdateDiary(d.id, {tags})
+        d.tags = tags
+        if (currentDiary.value?.id === d.id) currentDiary.value.tags = tags
+      }
+    }
+    await loadTags()
+  }
+
+  /** 删除标签：删除标签表 + 从所有引用日记中移除 */
   async function removeTag(name: string) {
     if (!activeNotebookId.value) return
     await RemoveDiaryTag(activeNotebookId.value, name)
+    for (const d of allDiaries.value) {
+      if ((d.tags || []).includes(name)) {
+        const tags = (d.tags || []).filter(t => t !== name)
+        await UpdateDiary(d.id, {tags})
+        d.tags = tags
+        if (currentDiary.value?.id === d.id) currentDiary.value.tags = tags
+      }
+    }
     await loadTags()
   }
 
@@ -124,20 +297,12 @@ export const useNotesStore = defineStore('notes', () => {
     tagDiaries.value = list || []
   }
 
-  // ── View switch ──
-  async function setViewMode(mode: 'calendar' | 'tag') {
-    viewMode.value = mode
-    if (mode === 'tag') {
-      await loadTags()
-      await selectTag(selectedTag.value || tags.value[0] || null)
-    }
-  }
-
   return {
-    notebooks, activeNotebookId, viewMode, currentDate, diaryDates, currentDiary,
-    tags, selectedTag, tagDiaries, activeNotebook, openNotebooks, closedNotebooks,
+    notebooks, ledgers, activeNotebookId, currentDate, diaryDates, currentDiary,
+    tags, selectedTag, tagDiaries, allDiaries, activeNotebook, openNotebooks, closedNotebooks,
     loadNotebooks, addNotebook, renameNotebook, closeNotebook, reopenNotebook, selectNotebook,
-    loadDiaryDates, loadDiary, selectDate, updateDiaryField,
-    loadTags, addTag, removeTag, selectTag, setViewMode,
+    loadDiary, ensureDiary, ensureDiaryForDate, ensureTodayDiary, loadAllDiaries,
+    selectDate, updateDiaryField, saveDiaryContent, removeDiary,
+    loadTags, addTag, renameTag, removeTag, selectTag,
   }
 })

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -91,8 +92,8 @@ func CreateTask(projectID, name string) (*Task, error) {
 		UpdatedAt: time.Now(),
 	}
 	_, err := db.Exec(
-		"INSERT INTO tasks (id, project_id, name, priority, status, due_date, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		t.ID, t.ProjectID, t.Name, t.Priority, t.Status, nil, "", t.CreatedAt.Format(time.RFC3339), t.UpdatedAt.Format(time.RFC3339),
+		"INSERT INTO tasks (id, project_id, name, priority, status, due_date, description, assignee, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		t.ID, t.ProjectID, t.Name, t.Priority, t.Status, nil, "", nil, t.CreatedAt.Format(time.RFC3339), t.UpdatedAt.Format(time.RFC3339),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create task: %w", err)
@@ -102,7 +103,7 @@ func CreateTask(projectID, name string) (*Task, error) {
 
 func ListTasks(projectID string) ([]*Task, error) {
 	rows, err := db.Query(
-		"SELECT id, project_id, name, priority, status, due_date, description, created_at, updated_at FROM tasks WHERE project_id = ? ORDER BY created_at ASC",
+		"SELECT id, project_id, name, priority, status, due_date, description, assignee, created_at, updated_at FROM tasks WHERE project_id = ? ORDER BY created_at ASC",
 		projectID,
 	)
 	if err != nil {
@@ -114,14 +115,17 @@ func ListTasks(projectID string) ([]*Task, error) {
 	for rows.Next() {
 		t := &Task{}
 		var createdAt, updatedAt string
-		var dueDate sql.NullString
-		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Name, &t.Priority, &t.Status, &dueDate, &t.Description, &createdAt, &updatedAt); err != nil {
+		var dueDate, assignee sql.NullString
+		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Name, &t.Priority, &t.Status, &dueDate, &t.Description, &assignee, &createdAt, &updatedAt); err != nil {
 			return nil, fmt.Errorf("scan task: %w", err)
 		}
 		t.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)
 		t.UpdatedAt, _ = time.Parse(time.RFC3339, updatedAt)
 		if dueDate.Valid {
 			t.DueDate = &dueDate.String
+		}
+		if assignee.Valid {
+			t.Assignee = &assignee.String
 		}
 		t.FollowUps, _ = ListFollowUps(t.ID)
 		if t.FollowUps == nil {
@@ -157,6 +161,8 @@ func UpdateTask(taskID string, updates map[string]interface{}) error {
 			q = "UPDATE tasks SET due_date = ?, updated_at = ? WHERE id = ?"
 		case "description":
 			q = "UPDATE tasks SET description = ?, updated_at = ? WHERE id = ?"
+		case "assignee":
+			q = "UPDATE tasks SET assignee = ?, updated_at = ? WHERE id = ?"
 		default:
 			continue
 		}
@@ -266,6 +272,15 @@ func RenameNotebook(id, name string) error {
 	return err
 }
 
+// DeleteDiary 物理删除单篇日记
+func DeleteDiary(id string) error {
+	_, err := db.Exec("DELETE FROM diaries WHERE id = ?", id)
+	if err != nil {
+		return fmt.Errorf("delete diary: %w", err)
+	}
+	return nil
+}
+
 func DeleteNotebook(id string) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -287,16 +302,15 @@ func DeleteNotebook(id string) error {
 
 // ── Diary CRUD ──
 
-func GetOrCreateDiary(notebookID, date string) (*Diary, error) {
-	// Try to find existing
-	d, err := findDiary(notebookID, date)
-	if err == nil && d != nil {
-		return d, nil
-	}
-	// Create new
+// FindDiary 查询指定笔记本和日期的日记，不存在返回 nil（不自动创建）
+func FindDiary(notebookID, date string) (*Diary, error) {
+	return findDiary(notebookID, date)
+}
+
+// CreateDiary 创建一篇新日记（仅由前端在用户输入内容后主动调用）
+func CreateDiary(notebookID, date, title string) (*Diary, error) {
 	t := time.Now()
-	title := t.Format("2006年01月02日") + "随记"
-	d = &Diary{
+	d := &Diary{
 		ID:         uuid.New().String(),
 		NotebookID: notebookID,
 		Date:       date,
@@ -306,7 +320,7 @@ func GetOrCreateDiary(notebookID, date string) (*Diary, error) {
 		CreatedAt:  t,
 		UpdatedAt:  t,
 	}
-	_, err = db.Exec("INSERT INTO diaries (id, notebook_id, date, title, weather, mood, content, tags, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+	_, err := db.Exec("INSERT INTO diaries (id, notebook_id, date, title, weather, mood, content, tags, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		d.ID, d.NotebookID, d.Date, d.Title, nil, nil, d.Content, "[]", d.CreatedAt.Format(time.RFC3339), d.UpdatedAt.Format(time.RFC3339))
 	if err != nil {
 		return nil, fmt.Errorf("create diary: %w", err)
@@ -320,6 +334,9 @@ func findDiary(notebookID, date string) (*Diary, error) {
 	var weather, mood sql.NullString
 	var tags, ca, ua string
 	if err := row.Scan(&d.ID, &d.NotebookID, &d.Date, &d.Title, &weather, &mood, &d.Content, &tags, &ca, &ua); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
 		return nil, err
 	}
 	if weather.Valid { d.Weather = &weather.String }
@@ -331,7 +348,55 @@ func findDiary(notebookID, date string) (*Diary, error) {
 	return d, nil
 }
 
+// stripHTML 粗略去除 HTML 标签和常见实体，用于判断内容是否为空
+func stripHTML(s string) string {
+	// 替换常见 HTML 实体为空格
+	entityReplacer := strings.NewReplacer(
+		"&nbsp;", " ",
+		"&ensp;", " ",
+		"&emsp;", " ",
+		"&thinsp;", " ",
+		"&zwnj;", "",
+		"&zwj;", "",
+		"&amp;", "&",
+		"&lt;", "<",
+		"&gt;", ">",
+		"&quot;", `"`,
+		"&apos;", "'",
+	)
+	s = entityReplacer.Replace(s)
+
+	var b strings.Builder
+	inTag := false
+	for _, r := range s {
+		switch r {
+		case '<':
+			inTag = true
+		case '>':
+			inTag = false
+		default:
+			if !inTag {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
+}
+
+// IsDiaryContentEmpty 判断日记正文（HTML）剥离标签与实体后是否为空。
+// 判空唯一标准：正文无可见字符即视为空（标题不参与判空）。
+func IsDiaryContentEmpty(content string) bool {
+	return strings.TrimSpace(stripHTML(content)) == ""
+}
+
 func UpdateDiary(id string, updates map[string]interface{}) error {
+	// 规则：如果 content 更新为空（用户清空了编辑器），直接删除该日记
+	if content, ok := updates["content"].(string); ok {
+		if IsDiaryContentEmpty(content) {
+			return DeleteDiary(id)
+		}
+	}
+
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -398,6 +463,50 @@ func ListDiaryDates(notebookID string) ([]string, error) {
 		dates = append(dates, d)
 	}
 	return dates, nil
+}
+
+// CleanEmptyDiaries 清理指定笔记本中日期早于 today 的空日记（正文为空）。
+// 今天的空日记不清理（用户可能正在编辑）。返回清理的条数。
+func CleanEmptyDiaries(notebookID, today string) (int, error) {
+	rows, err := db.Query("SELECT id, content FROM diaries WHERE notebook_id = ? AND date < ?", notebookID, today)
+	if err != nil {
+		return 0, fmt.Errorf("query empty diaries: %w", err)
+	}
+	var toDelete []string
+	for rows.Next() {
+		var id, content string
+		if err := rows.Scan(&id, &content); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan diary: %w", err)
+		}
+		if IsDiaryContentEmpty(content) {
+			toDelete = append(toDelete, id)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("rows iteration: %w", err)
+	}
+	for _, id := range toDelete {
+		if err := DeleteDiary(id); err != nil {
+			return 0, fmt.Errorf("delete empty diary %s: %w", id, err)
+		}
+	}
+	return len(toDelete), nil
+}
+
+// CleanAllEmptyDiaries 遍历所有笔记本，清理历史空日记（date < today 且正文为空）。
+func CleanAllEmptyDiaries(today string) error {
+	notebooks, err := ListNotebooks()
+	if err != nil {
+		return fmt.Errorf("list notebooks: %w", err)
+	}
+	for _, n := range notebooks {
+		if _, err := CleanEmptyDiaries(n.ID, today); err != nil {
+			return fmt.Errorf("clean notebook %s: %w", n.ID, err)
+		}
+	}
+	return nil
 }
 
 func scanDiaries(rows *sql.Rows) ([]*Diary, error) {

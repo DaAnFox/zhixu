@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
-    "postinstall": "patch-package"
+    "postinstall": "patch-package",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@ant-design/icons-vue": "^7.0.1",
@@ -44,6 +46,7 @@
     "linkifyjs": "^4.3.3",
     "lowlight": "^3.3.0",
     "lucide-vue-next": "^0.577.0",
+    "marked": "^14.1.4",
     "pinia": "^4.0.2",
     "speed-tiptap-editor": "^1.0.2",
     "tailwindcss": "^4.3.3",
@@ -58,8 +61,9 @@
     "@types/file-saver": "^2.0.7",
     "@types/katex": "^0.16.8",
     "@vitejs/plugin-vue": "^6.0.0",
+    "happy-dom": "^20.11.1",
     "patch-package": "^8.0.1",
-    "playwright": "^1.61.1",
+    "playwright": "^1.62.1",
     "sass-embedded": "^1.100.0",
     "typescript": "^5.6.3",
     "vite": "^7.0.0",

@@ -75,9 +75,15 @@ func TestRegression(t *testing.T) {
 			t.Fatal("❌ 未找到「学习」笔记本")
 		}
 		today := time.Now().Format("2006-01-02")
-		diary, err := data.GetOrCreateDiary(studyNotebookID, today)
+		diary, err := data.FindDiary(studyNotebookID, today)
 		if err != nil {
-			t.Fatalf("❌ 创建日记: %v", err)
+			t.Fatalf("❌ 查询日记: %v", err)
+		}
+		if diary == nil {
+			diary, err = data.CreateDiary(studyNotebookID, today, "")
+			if err != nil {
+				t.Fatalf("❌ 创建日记: %v", err)
+			}
 		}
 		diaryID = diary.ID
 
@@ -217,7 +223,10 @@ func TestRegression(t *testing.T) {
 
 		tomorrow := time.Now().AddDate(0, 0, 1)
 		expected := tomorrow.Format("2006年01月02日") + "随记"
-		d, _ := data.GetOrCreateDiary(studyNotebookID, tomorrow.Format("2006-01-02"))
+		d, _ := data.FindDiary(studyNotebookID, tomorrow.Format("2006-01-02"))
+		if d == nil {
+			d, _ = data.CreateDiary(studyNotebookID, tomorrow.Format("2006-01-02"), expected)
+		}
 		if !strings.HasPrefix(d.Title, expected[:10]) {
 			t.Errorf("❌ 日记标题格式 '%s' 不合规", d.Title)
 		}

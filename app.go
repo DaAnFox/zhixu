@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"sync"
+	"time"
 
 	"zhixu/data"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -26,6 +27,12 @@ func (a *App) startup(ctx context.Context) {
 	// Initialize database
 	if err := data.InitDB(); err != nil {
 		println("DB init error:", err.Error())
+	} else {
+		// 启动时清理历史空日记（误触日历产生的跨天空日志）
+		today := time.Now().Format("2006-01-02")
+		if err := data.CleanAllEmptyDiaries(today); err != nil {
+			println("clean empty diaries error:", err.Error())
+		}
 	}
 	// 注册显示/隐藏窗口系统热键（默认 Ctrl+Shift+X，窗口隐藏后仍可恢复）
 	mods, vk := keyToModsVk([]string{"ctrl", "shift", "x"})
@@ -131,10 +138,25 @@ func (a *App) DeleteNotebook(id string) error {
 	return data.DeleteNotebook(id)
 }
 
+// DeleteDiary 物理删除单篇日记
+func (a *App) DeleteDiary(id string) error {
+	return data.DeleteDiary(id)
+}
+
 // ── Diary methods ──
 
-func (a *App) GetOrCreateDiary(notebookID, date string) (*data.Diary, error) {
-	return data.GetOrCreateDiary(notebookID, date)
+// FindDiary 查询指定笔记本和日期的日记，不存在返回 nil
+func (a *App) FindDiary(notebookID, date string) (*data.Diary, error) {
+	d, err := data.FindDiary(notebookID, date)
+	if err != nil {
+		return nil, nil // 查不到时返回 nil，不报错
+	}
+	return d, nil
+}
+
+// CreateDiary 创建新日记（前端在用户输入内容后主动调用）
+func (a *App) CreateDiary(notebookID, date, title string) (*data.Diary, error) {
+	return data.CreateDiary(notebookID, date, title)
 }
 
 func (a *App) UpdateDiary(id string, updates map[string]interface{}) error {
