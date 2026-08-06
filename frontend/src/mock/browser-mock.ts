@@ -40,6 +40,28 @@ interface MockDiary {
   updatedAt: string
 }
 
+interface MockProject {
+  id: string
+  name: string
+  status: 'active' | 'closed'
+  createdAt: string
+  sortOrder: number
+}
+
+interface MockTask {
+  id: string
+  projectId: string
+  name: string
+  description: string
+  status: string
+  assignee?: string
+  dueDate?: string
+  priority: string
+  followUps: {id: string, date: string, text: string}[]
+  createdAt: string
+  updatedAt: string
+}
+
 const STORAGE_KEY = 'zhixu-mock-data'
 
 interface MockStore {
@@ -47,6 +69,8 @@ interface MockStore {
   documents: MockDocument[]
   notebooks: MockNotebook[]
   diaries: MockDiary[]
+  projects: MockProject[]
+  tasks: MockTask[]
 }
 
 // ── 持久化 ──
@@ -58,6 +82,8 @@ function loadStore(): MockStore {
       // 兼容旧数据：补充笔记字段
       if (!Array.isArray(s.notebooks)) s.notebooks = []
       if (!Array.isArray(s.diaries)) s.diaries = []
+      if (!Array.isArray(s.projects)) s.projects = []
+      if (!Array.isArray(s.tasks)) s.tasks = []
       return s
     }
   } catch {
@@ -210,6 +236,8 @@ effect(() => {
       { id: 'nb-default', name: '默认笔记本', status: 'open', createdAt: now, sortOrder: 0 },
     ],
     diaries: [],
+    projects: [],
+    tasks: [],
   }
   saveStore(store)
   return store
@@ -350,17 +378,58 @@ const mockApp = {
     return Promise.resolve()
   },
 
-  // === 其他模块（返回空，避免调用崩溃） ===
-  ListProjects: () => Promise.resolve([]),
-  CreateProject: () => Promise.resolve({ id: uuid(), name: '', status: 'active', createdAt: new Date().toISOString(), sortOrder: 0 }),
-  UpdateProjectStatus: () => Promise.resolve(),
-  RenameProject: () => Promise.resolve(),
-  DeleteProject: () => Promise.resolve(),
-  CreateTask: () => Promise.resolve({ id: uuid() }),
-  ListTasks: () => Promise.resolve([]),
-  UpdateTask: () => Promise.resolve(),
-  DeleteTask: () => Promise.resolve(),
-  AddFollowUp: () => Promise.resolve({ id: uuid() }),
+  // === TODO 模块 ===
+  ListProjects: () => Promise.resolve(store.projects.map(p => ({ ...p }))),
+  CreateProject: (name: string) => {
+    const now = new Date().toISOString()
+    const p: MockProject = { id: uuid(), name, status: 'active', createdAt: now, sortOrder: store.projects.length }
+    store.projects.push(p)
+    saveStore(store)
+    return Promise.resolve({ ...p })
+  },
+  UpdateProjectStatus: (id: string, status: string) => {
+    const p = store.projects.find(x => x.id === id)
+    if (p) { p.status = status as 'active' | 'closed'; saveStore(store) }
+    return Promise.resolve()
+  },
+  RenameProject: (id: string, name: string) => {
+    const p = store.projects.find(x => x.id === id)
+    if (p) { p.name = name; saveStore(store) }
+    return Promise.resolve()
+  },
+  DeleteProject: (id: string) => {
+    store.projects = store.projects.filter(p => p.id !== id)
+    store.tasks = store.tasks.filter(t => t.projectId !== id)
+    saveStore(store)
+    return Promise.resolve()
+  },
+  CreateTask: (projectId: string, name: string) => {
+    const now = new Date().toISOString()
+    const t: MockTask = {
+      id: uuid(), projectId, name, description: '', status: 'todo',
+      priority: 'medium', followUps: [], createdAt: now, updatedAt: now,
+    }
+    store.tasks.push(t)
+    saveStore(store)
+    return Promise.resolve({ ...t })
+  },
+  ListTasks: (projectId: string) => Promise.resolve(store.tasks.filter(t => t.projectId === projectId).map(t => ({ ...t }))),
+  UpdateTask: (id: string, updates: Record<string, unknown>) => {
+    const t = store.tasks.find(x => x.id === id)
+    if (t) { Object.assign(t, updates, { updatedAt: new Date().toISOString() }); saveStore(store) }
+    return Promise.resolve()
+  },
+  DeleteTask: (id: string) => {
+    store.tasks = store.tasks.filter(t => t.id !== id)
+    saveStore(store)
+    return Promise.resolve()
+  },
+  AddFollowUp: (taskId: string, date: string, text: string) => {
+    const t = store.tasks.find(x => x.id === taskId)
+    const f = { id: uuid(), date, text }
+    if (t) { t.followUps = [f, ...(t.followUps || [])]; saveStore(store) }
+    return Promise.resolve(f)
+  },
   CreateNotebook: (name: string) => {
     const nb: MockNotebook = { id: uuid(), name, status: 'open', createdAt: new Date().toISOString(), sortOrder: store.notebooks.length }
     store.notebooks.push(nb)
@@ -394,9 +463,49 @@ const mockApp = {
     }
     return Promise.resolve({ ...d })
   },
+  FindDiary: (notebookId: string, date: string) => {
+    const d = store.diaries.find(x => x.notebookId === notebookId && x.date === date)
+    return Promise.resolve(d ? { ...d } : null)
+  },
+  CreateDiary: (notebookId: string, date: string, title: string) => {
+    const now = new Date().toISOString()
+    const d = { id: uuid(), notebookId, date, title: title || '', content: '', tags: [], createdAt: now, updatedAt: now }
+    store.diaries.push(d)
+    saveStore(store)
+    return Promise.resolve({ ...d })
+  },
+  CleanEmptyDiaries: (notebookId: string) => {
+    const today = new Date().toISOString().slice(0, 10)
+    function stripHtml(html: string) {
+      const div = document.createElement('div')
+      div.innerHTML = html
+      return (div.textContent || '').trim()
+    }
+    const before = store.diaries.length
+    store.diaries = store.diaries.filter(d => !(d.notebookId === notebookId && d.date < today && stripHtml(d.content || '') === ''))
+    if (store.diaries.length !== before) saveStore(store)
+    return Promise.resolve(before - store.diaries.length)
+  },
+  CleanAllEmptyDiaries: () => {
+    const today = new Date().toISOString().slice(0, 10)
+    function stripHtml(html: string) {
+      const div = document.createElement('div')
+      div.innerHTML = html
+      return (div.textContent || '').trim()
+    }
+    const before = store.diaries.length
+    store.diaries = store.diaries.filter(d => !(d.date < today && stripHtml(d.content || '') === ''))
+    if (store.diaries.length !== before) saveStore(store)
+    return Promise.resolve()
+  },
   UpdateDiary: (id: string, updates: Record<string, unknown>) => {
     const d = store.diaries.find(x => x.id === id)
     if (d) { Object.assign(d, updates, { updatedAt: new Date().toISOString() }); saveStore(store) }
+    return Promise.resolve()
+  },
+  DeleteDiary: (id: string) => {
+    store.diaries = store.diaries.filter(d => d.id !== id)
+    saveStore(store)
     return Promise.resolve()
   },
   ListDiariesByNotebook: (notebookId: string) => Promise.resolve(store.diaries.filter(d => d.notebookId === notebookId).map(d => ({ ...d }))),

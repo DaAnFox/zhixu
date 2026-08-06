@@ -147,7 +147,42 @@ func migrate() error {
 	CREATE INDEX IF NOT EXISTS idx_backlinks_target ON backlinks(target_doc_id);
 	`
 	_, err := db.Exec(schema)
-	return err
+	if err != nil {
+		return err
+	}
+
+	// 增量迁移：tasks.assignee（负责人字段, PRD TODO 任务详情）
+	if err := ensureColumn("tasks", "assignee", "TEXT"); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// ensureColumn 幂等增量迁移：若表缺少指定列则 ALTER TABLE 添加
+func ensureColumn(tbl, col, ddl string) error {
+	rows, err := db.Query("PRAGMA table_info(" + tbl + ")")
+	if err != nil {
+		return fmt.Errorf("ensureColumn pragma %s: %w", tbl, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return fmt.Errorf("ensureColumn scan: %w", err)
+		}
+		if name == col {
+			return nil
+		}
+	}
+	_, err = db.Exec("ALTER TABLE " + tbl + " ADD COLUMN " + col + " " + ddl)
+	if err != nil {
+		return fmt.Errorf("ensureColumn alter %s.%s: %w", tbl, col, err)
+	}
+	return nil
 }
 
 // InitDBTest initializes SQLite in-memory database for testing

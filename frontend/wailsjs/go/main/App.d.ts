@@ -8,6 +8,8 @@ export function AddDiaryTag(arg1:string,arg2:string):Promise<void>;
 
 export function AddFollowUp(arg1:string,arg2:string,arg3:string):Promise<data.FollowUp>;
 
+export function CreateDiary(arg1:string,arg2:string,arg3:string):Promise<data.Diary>;
+
 export function CreateKnowledgeCategory(arg1:string,arg2:any):Promise<data.KnowledgeCategory>;
 
 export function CreateKnowledgeDocument(arg1:string,arg2:string):Promise<data.KnowledgeDocument>;
@@ -17,6 +19,8 @@ export function CreateNotebook(arg1:string):Promise<data.Notebook>;
 export function CreateProject(arg1:string):Promise<data.Project>;
 
 export function CreateTask(arg1:string,arg2:string):Promise<data.Task>;
+
+export function DeleteDiary(arg1:string):Promise<void>;
 
 export function DeleteKnowledgeCategory(arg1:string):Promise<void>;
 
@@ -28,9 +32,11 @@ export function DeleteProject(arg1:string):Promise<void>;
 
 export function DeleteTask(arg1:string):Promise<void>;
 
+export function FindDiary(arg1:string,arg2:string):Promise<data.Diary>;
+
 export function GetKnowledgeDocument(arg1:string):Promise<data.KnowledgeDocument>;
 
-export function GetOrCreateDiary(arg1:string,arg2:string):Promise<data.Diary>;
+export function GetSetting(arg1:string):Promise<string>;
 
 export function ListAllKnowledgeDocuments():Promise<Array<data.KnowledgeDocument>>;
 
@@ -61,6 +67,12 @@ export function RenameKnowledgeCategory(arg1:string,arg2:string):Promise<void>;
 export function RenameNotebook(arg1:string,arg2:string):Promise<void>;
 
 export function RenameProject(arg1:string,arg2:string):Promise<void>;
+
+export function SetSetting(arg1:string,arg2:string):Promise<void>;
+
+export function SetWindowHotkey(arg1:Array<string>):Promise<void>;
+
+export function ToggleWindow():Promise<void>;
 
 export function UpdateCategorySortOrder(arg1:string,arg2:number):Promise<void>;
 

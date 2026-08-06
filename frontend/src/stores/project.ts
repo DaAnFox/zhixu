@@ -10,24 +10,81 @@ export const useProjectStore = defineStore('project', () => {
   const projects = ref<data.Project[]>([])
   const activeProjectId = ref<string | null>(null)
 
-  // 当前项目的任务列表
-  const tasks = ref<data.Task[]>([])
+  // 全部项目任务（PRD：侧边栏计数 + 跨项目视图）
+  const allTasks = ref<data.Task[]>([])
   const activeTaskId = ref<string | null>(null)
 
-  // 筛选
-  const statusFilter = ref<string>('all')
+  // PRD 视图模式：project | today | week | inbox | completed | abandoned | paused
+  const view = ref<string>('project')
+  const searchQuery = ref<string>('')
 
   // 详情面板
   const showDetail = ref(false)
 
   // ── 计算属性 ──
   const activeProject = computed(() => projects.value.find(p => p.id === activeProjectId.value) || null)
-  const activeTask = computed(() => tasks.value.find(t => t.id === activeTaskId.value) || null)
+  const activeTask = computed(() => allTasks.value.find(t => t.id === activeTaskId.value) || null)
 
+  /** 侧边栏各视图计数（PRD：今天/最近7天/收集箱/已完成/已放弃/暂停中） */
+  const viewCounts = computed(() => {
+    const today = new Date().toISOString().slice(0, 10)
+    const end = new Date(Date.now() + 6 * 86400000).toISOString().slice(0, 10)
+    const ts = allTasks.value
+    const pid = activeProjectId.value
+    return {
+      today: ts.filter(t => t.status === 'todo' && t.dueDate === today).length,
+      week: ts.filter(t => t.status === 'todo' && !!t.dueDate && t.dueDate >= today && t.dueDate <= end).length,
+      inbox: ts.filter(t => t.status === 'todo' && !t.dueDate).length,
+      completed: ts.filter(t => t.status === 'done' && t.projectId === pid).length,
+      abandoned: ts.filter(t => t.status === 'abandoned' && t.projectId === pid).length,
+      paused: ts.filter(t => t.status === 'paused' && t.projectId === pid).length,
+    }
+  })
+
+  /** 各项目任务总数（项目管理弹窗） */
+  const projectTaskCounts = computed(() => {
+    const counts: Record<string, number> = {}
+    for (const p of projects.value) {
+      counts[p.id] = allTasks.value.filter(t => t.projectId === p.id).length
+    }
+    return counts
+  })
+
+  /** 项目待办任务数（侧边栏项目行） */
+  function projectTodoCount(id: string): number {
+    return allTasks.value.filter(t => t.projectId === id && t.status === 'todo').length
+  }
+
+  /** 主区任务列表：PRD 视图规则 + 搜索 */
   const filteredTasks = computed(() => {
-    if (statusFilter.value === 'all') return tasks.value
-    const map: Record<string, string> = {todo: '待办', in_progress: '进行中', done: '已完成'}
-    return tasks.value.filter(t => map[t.status] === statusFilter.value)
+    const today = new Date().toISOString().slice(0, 10)
+    const end = new Date(Date.now() + 6 * 86400000).toISOString().slice(0, 10)
+    let list = allTasks.value
+    const pid = activeProjectId.value
+    if (view.value === 'project') {
+      list = list.filter(t => t.projectId === activeProjectId.value && t.status === 'todo')
+    } else if (view.value === 'today') {
+      list = list.filter(t => t.status === 'todo' && t.dueDate === today)
+    } else if (view.value === 'week') {
+      list = list.filter(t => t.status === 'todo' && !!t.dueDate && t.dueDate >= today && t.dueDate <= end)
+    } else if (view.value === 'inbox') {
+      list = list.filter(t => t.status === 'todo' && !t.dueDate)
+    } else if (view.value === 'completed') {
+      list = list.filter(t => t.status === 'done' && t.projectId === pid)
+    } else if (view.value === 'abandoned') {
+      list = list.filter(t => t.status === 'abandoned' && t.projectId === pid)
+    } else if (view.value === 'paused') {
+      list = list.filter(t => t.status === 'paused' && t.projectId === pid)
+    }
+    const q = searchQuery.value.trim().toLowerCase()
+    if (q) {
+      list = list.filter(t =>
+        t.name.toLowerCase().includes(q) ||
+        (t.assignee || '').toLowerCase().includes(q) ||
+        (t.dueDate || '').toLowerCase().includes(q)
+      )
+    }
+    return [...list].sort((a, b) => (a.createdAt > b.createdAt ? 1 : -1))
   })
 
   // ── 项目操作 ──
@@ -37,6 +94,17 @@ export const useProjectStore = defineStore('project', () => {
     if (!activeProjectId.value && list.length > 0) {
       activeProjectId.value = list[0].id
     }
+    await loadAllTasks()
+  }
+
+  /** 加载全部项目任务 */
+  async function loadAllTasks() {
+    const list: data.Task[] = []
+    for (const p of projects.value) {
+      const ts = await ListTasks(p.id)
+      if (ts) list.push(...ts)
+    }
+    allTasks.value = list
   }
 
   async function addProject(name: string) {
@@ -44,7 +112,8 @@ export const useProjectStore = defineStore('project', () => {
     if (p) {
       projects.value.push(p)
       activeProjectId.value = p.id
-      await loadTasks()
+      view.value = 'project'
+      await loadAllTasks()
     }
   }
 
@@ -63,38 +132,41 @@ export const useProjectStore = defineStore('project', () => {
   async function removeProject(id: string) {
     await DeleteProject(id)
     projects.value = projects.value.filter(p => p.id !== id)
+    allTasks.value = allTasks.value.filter(t => t.projectId !== id)
     if (activeProjectId.value === id) {
       activeProjectId.value = projects.value[0]?.id || null
-      await loadTasks()
+      view.value = 'project'
     }
   }
 
   function selectProject(id: string) {
     activeProjectId.value = id
-    loadTasks()
+    view.value = 'project'
+    searchQuery.value = ''
+  }
+
+  /** PRD 视图切换（侧边栏） */
+  function selectView(v: string) {
+    view.value = v
+    searchQuery.value = ''
+  }
+
+  function setSearch(q: string) {
+    searchQuery.value = q
   }
 
   // ── 任务操作 ──
-  async function loadTasks() {
-    if (!activeProjectId.value) {
-      tasks.value = []
-      return
-    }
-    const list = await ListTasks(activeProjectId.value)
-    tasks.value = list || []
-  }
-
   async function addTask(name: string = '新任务') {
     if (!activeProjectId.value) return
     const t = await CreateTask(activeProjectId.value, name)
     if (t) {
-      tasks.value.push(t)
+      allTasks.value.push(t)
     }
   }
 
   async function updateTaskField(id: string, field: string, value: any) {
     await UpdateTask(id, {[field]: value})
-    const t = tasks.value.find(x => x.id === id)
+    const t = allTasks.value.find(x => x.id === id)
     if (t) {
       (t as any)[field] = value
     }
@@ -102,7 +174,7 @@ export const useProjectStore = defineStore('project', () => {
 
   async function removeTask(id: string) {
     await DeleteTask(id)
-    tasks.value = tasks.value.filter(t => t.id !== id)
+    allTasks.value = allTasks.value.filter(t => t.id !== id)
     if (activeTaskId.value === id) {
       activeTaskId.value = null
       showDetail.value = false
@@ -114,7 +186,7 @@ export const useProjectStore = defineStore('project', () => {
     const today = new Date().toISOString().slice(0, 10)
     const f = await AddFollowUp(taskId, today, text)
     if (f) {
-      const t = tasks.value.find(x => x.id === taskId)
+      const t = allTasks.value.find(x => x.id === taskId)
       if (t) {
         t.followUps = [f, ...(t.followUps || [])]
       }
@@ -133,10 +205,11 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   return {
-    projects, activeProjectId, tasks, activeTaskId,
-    statusFilter, showDetail, activeProject, activeTask, filteredTasks,
-    loadProjects, addProject, updateProjectStatus, renameProject, removeProject, selectProject,
-    loadTasks, addTask, updateTaskField, removeTask,
+    projects, activeProjectId, allTasks, activeTaskId, view, searchQuery,
+    showDetail, activeProject, activeTask, filteredTasks, viewCounts, projectTaskCounts, projectTodoCount,
+    loadProjects, loadAllTasks, addProject, updateProjectStatus, renameProject, removeProject,
+    selectProject, selectView, setSearch,
+    addTask, updateTaskField, removeTask,
     addFollowUp,
     openDetail, closeDetail,
   }

@@ -14,6 +14,10 @@ export function AddFollowUp(arg1, arg2, arg3) {
   return window['go']['main']['App']['AddFollowUp'](arg1, arg2, arg3);
 }
 
+export function CreateDiary(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CreateDiary'](arg1, arg2, arg3);
+}
+
 export function CreateKnowledgeCategory(arg1, arg2) {
   return window['go']['main']['App']['CreateKnowledgeCategory'](arg1, arg2);
 }
@@ -32,6 +36,10 @@ export function CreateProject(arg1) {
 
 export function CreateTask(arg1, arg2) {
   return window['go']['main']['App']['CreateTask'](arg1, arg2);
+}
+
+export function DeleteDiary(arg1) {
+  return window['go']['main']['App']['DeleteDiary'](arg1);
 }
 
 export function DeleteKnowledgeCategory(arg1) {
@@ -54,12 +62,16 @@ export function DeleteTask(arg1) {
   return window['go']['main']['App']['DeleteTask'](arg1);
 }
 
+export function FindDiary(arg1, arg2) {
+  return window['go']['main']['App']['FindDiary'](arg1, arg2);
+}
+
 export function GetKnowledgeDocument(arg1) {
   return window['go']['main']['App']['GetKnowledgeDocument'](arg1);
 }
 
-export function GetOrCreateDiary(arg1, arg2) {
-  return window['go']['main']['App']['GetOrCreateDiary'](arg1, arg2);
+export function GetSetting(arg1) {
+  return window['go']['main']['App']['GetSetting'](arg1);
 }
 
 export function ListAllKnowledgeDocuments() {
@@ -120,6 +132,18 @@ export function RenameNotebook(arg1, arg2) {
 
 export function RenameProject(arg1, arg2) {
   return window['go']['main']['App']['RenameProject'](arg1, arg2);
+}
+
+export function SetSetting(arg1, arg2) {
+  return window['go']['main']['App']['SetSetting'](arg1, arg2);
+}
+
+export function SetWindowHotkey(arg1) {
+  return window['go']['main']['App']['SetWindowHotkey'](arg1);
+}
+
+export function ToggleWindow() {
+  return window['go']['main']['App']['ToggleWindow']();
 }
 
 export function UpdateCategorySortOrder(arg1, arg2) {

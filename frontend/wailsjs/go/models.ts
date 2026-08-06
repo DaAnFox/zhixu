@@ -232,6 +232,7 @@ export namespace data {
 	    status: string;
 	    dueDate?: string;
 	    description: string;
+	    assignee?: string;
 	    followUps: FollowUp[];
 	    // Go type: time
 	    createdAt: any;
@@ -251,6 +252,7 @@ export namespace data {
 	        this.status = source["status"];
 	        this.dueDate = source["dueDate"];
 	        this.description = source["description"];
+	        this.assignee = source["assignee"];
 	        this.followUps = this.convertValues(source["followUps"], FollowUp);
 	        this.createdAt = this.convertValues(source["createdAt"], null);
 	        this.updatedAt = this.convertValues(source["updatedAt"], null);

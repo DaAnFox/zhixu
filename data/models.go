@@ -19,9 +19,10 @@ type Task struct {
 	ProjectID   string     `json:"projectId"`
 	Name        string     `json:"name"`
 	Priority    string     `json:"priority"` // "high" | "medium" | "low"
-	Status      string     `json:"status"`   // "todo" | "in_progress" | "done"
+	Status      string     `json:"status"`   // "todo" | "in_progress" | "done" | "paused" | "abandoned"
 	DueDate     *string    `json:"dueDate"`  // "YYYY-MM-DD" or null
 	Description string     `json:"description"`
+	Assignee    *string    `json:"assignee"` // 负责人,可空
 	FollowUps   []FollowUp `json:"followUps"`
 	CreatedAt   time.Time  `json:"createdAt"`
 	UpdatedAt   time.Time  `json:"updatedAt"`
