@@ -1204,8 +1204,8 @@ onUnmounted(() => {
   content: '';
   position: absolute;
   bottom: 1px;
-  width: 6px;
-  height: 6px;
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
   background: var(--primary);
 }

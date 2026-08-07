@@ -442,7 +442,6 @@ onUnmounted(() => {
                :class="{active: store.view === 'project' && store.activeProjectId === p.id}"
                @click="store.selectProject(p.id)"
                @contextmenu="openProjectMenu(p, $event)">
-            <span class="project-dot"></span>
             <span class="project-name">{{ p.name }}</span>
             <span class="project-count">{{ store.projectTodoCount(p.id) || '' }}</span>
           </div>
@@ -935,7 +934,6 @@ onUnmounted(() => {
 }
 .project-item:hover { background: var(--muted); color: var(--ink); }
 .project-item.active { background: var(--muted); color: var(--primary); font-weight: 500; }
-.project-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--primary); }
 .project-name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .project-count { font-size: 11px; color: var(--ink-3); flex-shrink: 0; }
 .project-item.active .project-count { color: var(--primary); }

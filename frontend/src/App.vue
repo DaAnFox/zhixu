@@ -95,7 +95,7 @@ onUnmounted(() => {
           :aria-current="currentNav === item.key ? 'page' : undefined"
           @click="navigateTo(item.key)"
         >
-          <component :is="item.icon" class="icon-lg" />
+          <component :is="item.icon" />
           <span class="nav-label">{{ item.label }}</span>
         </button>
       </div>
@@ -107,7 +107,7 @@ onUnmounted(() => {
           :aria-current="currentNav === 'settings' ? 'page' : undefined"
           @click="navigateTo('settings')"
         >
-          <SettingFilled class="icon-lg" />
+          <SettingFilled />
           <span class="nav-label">设置</span>
         </button>
       </div>
@@ -207,6 +207,14 @@ body, #app {
   display: block;
   margin: 0 auto;
   flex-shrink: 0;
+}
+.nav-item .anticon {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
 }
 
 .nav-item.active {
