@@ -44,6 +44,12 @@ function onSearch() {
 const sortField = ref<string>('dueDate')
 const sortAsc = ref(true)
 const sortMenuOpen = ref(false)
+
+// 已完成/已放弃任务:详情只读(可查看,不可修改)
+const isReadonly = computed(() => {
+  const s = store.activeTask?.status
+  return s === 'done' || s === 'abandoned'
+})
 const sortOptions = [
   {key: 'dueDate', label: '截止日期'},
   {key: 'priority', label: '优先级'},
@@ -328,6 +334,7 @@ function dueMonthLabel(): string {
   return `${dueViewDate.value.getFullYear()}年${dueViewDate.value.getMonth() + 1}月`
 }
 function openDuePicker(e: MouseEvent) {
+  if (isReadonly.value) return
   e.stopPropagation()
   const due = store.activeTask?.dueDate
   dueViewDate.value = due ? new Date(due + 'T00:00:00') : new Date()
@@ -599,9 +606,10 @@ onUnmounted(() => {
           <div class="drawer-header">
             <input ref="titleInput" class="drawer-title" :value="store.activeTask.name"
                    placeholder="未命名任务" aria-label="任务标题"
+                   :disabled="isReadonly"
                    @input="onTitleInput" @blur="onTitleCommit" @keyup.enter="titleInput?.blur()" />
             <div class="drawer-header-actions">
-              <button class="btn-icon drawer-delete-btn" title="删除任务" @click="confirmDeleteTask = store.activeTask">
+              <button class="btn-icon drawer-delete-btn" title="删除任务" :disabled="isReadonly" @click="confirmDeleteTask = store.activeTask">
                 <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
               </button>
               <button class="btn-icon" title="关闭" @click="store.closeDetail">
@@ -615,32 +623,35 @@ onUnmounted(() => {
             <div class="field-group">
               <label class="field-label">描述</label>
               <textarea class="field-textarea" :value="store.activeTask.description || ''"
+                        :disabled="isReadonly"
                         @change="onDetailField('description', $event)" placeholder="添加任务描述..."></textarea>
             </div>
             <div class="compact-fields">
               <div class="compact-field">
                 <span class="compact-label">状态</span>
-                <select class="field-select compact-input" :value="store.activeTask.status" @change="onDetailField('status', $event)">
+                <select class="field-select compact-input" :value="store.activeTask.status" :disabled="isReadonly" @change="onDetailField('status', $event)">
                   <option v-for="(s, k) in statusCfg" :key="k" :value="k">{{ s.label }}</option>
                 </select>
               </div>
               <div class="compact-field">
                 <span class="compact-label">优先级</span>
-                <select class="field-select compact-input" :value="store.activeTask.priority" @change="onDetailField('priority', $event)">
+                <select class="field-select compact-input" :value="store.activeTask.priority" :disabled="isReadonly" @change="onDetailField('priority', $event)">
                   <option v-for="(p, k) in priorityCfg" :key="k" :value="k">{{ p.label }}</option>
                 </select>
               </div>
               <div class="compact-field">
                 <span class="compact-label">负责人</span>
                 <input type="text" class="field-input compact-input" :value="store.activeTask.assignee || ''"
+                       :disabled="isReadonly"
                        @change="onDetailField('assignee', $event)" placeholder="可选" />
               </div>
               <div class="compact-field">
                 <span class="compact-label">截止日期</span>
                 <div ref="duePickerRef" class="date-picker">
                   <input type="text" class="field-input compact-input date-picker-input" :value="store.activeTask.dueDate || ''"
+                         :disabled="isReadonly"
                          placeholder="选择日期" readonly @click="openDuePicker" />
-                  <button type="button" class="date-picker-icon" aria-label="打开日历" @click="openDuePicker">
+                  <button type="button" class="date-picker-icon" aria-label="打开日历" :disabled="isReadonly" @click="openDuePicker">
                     <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
                   </button>
                   <div v-if="duePickerOpen" class="date-picker-panel">
@@ -688,7 +699,7 @@ onUnmounted(() => {
             </div>
             <div class="followup-list">
               <div v-if="!store.activeTask.followUps || store.activeTask.followUps.length === 0" class="followup-empty">暂无跟进记录</div>
-              <div v-for="f in [...(store.activeTask.followUps || [])].reverse()" :key="f.id" class="followup-item">
+              <div v-for="f in (store.activeTask.followUps || [])" :key="f.id" class="followup-item">
                 <div class="followup-time">{{ formatDateTime(f.date) }}</div>
                 <div class="followup-text">{{ f.text }}</div>
               </div>
@@ -697,8 +708,8 @@ onUnmounted(() => {
 
           <!-- 底部：固定添加栏 -->
           <div class="drawer-footer">
-            <input v-model="followUpText" placeholder="添加新的跟进记录..." @keyup.enter="onAddFollowUp" />
-            <button class="btn-primary btn-followup-add" title="添加跟进记录" @click="onAddFollowUp">
+            <input v-model="followUpText" placeholder="添加新的跟进记录..." :disabled="isReadonly" @keyup.enter="onAddFollowUp" />
+            <button class="btn-primary btn-followup-add" title="添加跟进记录" :disabled="isReadonly" @click="onAddFollowUp">
               <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             </button>
           </div>
@@ -1193,7 +1204,6 @@ onUnmounted(() => {
 }
 .task-row.done .task-name {
   color: var(--ink-3);
-  text-decoration: line-through;
   font-weight: 400;
 }
 .task-row.done:hover .task-name { color: var(--ink-3); }
@@ -1201,7 +1211,7 @@ onUnmounted(() => {
 .task-row.done .task-project { color: var(--ink-3); }
 .task-row.paused .task-name { color: var(--state-warning); }
 .task-row.abandoned { opacity: 0.7; }
-.task-row.abandoned .task-name { color: var(--ink-3); text-decoration: line-through; font-weight: 400; }
+.task-row.abandoned .task-name { color: var(--ink-3); font-weight: 400; }
 
 /* ═══ 任务操作浮窗（PRD） ═══ */
 .task-action-menu {
@@ -1415,6 +1425,8 @@ onUnmounted(() => {
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 .drawer-footer input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79, 109, 247, 0.12); }
+.task-drawer :is(input, select, textarea):disabled,
+.task-drawer button:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn-followup-add { padding: 0 12px; }
 .btn-followup-add svg { width: 16px; height: 16px; }
 

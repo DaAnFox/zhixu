@@ -4,7 +4,7 @@ import {useRoute, useRouter} from 'vue-router'
 import {useAppStore} from './stores/app'
 import {useSettingsStore} from './stores/settings'
 import {themeConfig} from './config/antd-theme'
-import {CheckSquareOutlined, EditOutlined, BookOutlined, SettingOutlined} from '@ant-design/icons-vue'
+import {CheckSquareFilled, EditFilled, BookFilled, SettingFilled} from '@ant-design/icons-vue'
 import {initShortcutManager, registerAction, unregisterAction, setCurrentModule} from './utils/shortcut-manager'
 import * as systemApi from './api/system'
 import * as cryptoApi from './api/crypto'
@@ -16,10 +16,10 @@ const store = useAppStore()
 const settings = useSettingsStore()
 
 const navItems = [
-  {key: 'projects', icon: CheckSquareOutlined, label: 'TODO'},
-  {key: 'notes', icon: EditOutlined, label: '日志'},
-  {key: 'knowledge', icon: BookOutlined, label: '知识'},
-  {key: 'settings', icon: SettingOutlined, label: '设置'},
+  {key: 'projects', icon: CheckSquareFilled, label: 'TODO'},
+  {key: 'notes', icon: EditFilled, label: '日志'},
+  {key: 'knowledge', icon: BookFilled, label: '知识'},
+  {key: 'settings', icon: SettingFilled, label: '设置'},
 ]
 
 const currentNav = computed(() => route.name as string)
@@ -107,7 +107,7 @@ onUnmounted(() => {
           :aria-current="currentNav === 'settings' ? 'page' : undefined"
           @click="navigateTo('settings')"
         >
-          <SettingOutlined class="icon-lg" />
+          <SettingFilled class="icon-lg" />
           <span class="nav-label">设置</span>
         </button>
       </div>
@@ -197,11 +197,16 @@ body, #app {
 .nav-item .nav-label {
   font-size: 11px;
   line-height: 1;
+  text-align: center;
+  width: 100%;
 }
 
 .nav-item svg {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
+  display: block;
+  margin: 0 auto;
+  flex-shrink: 0;
 }
 
 .nav-item.active {

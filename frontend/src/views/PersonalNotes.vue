@@ -433,6 +433,18 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 const today = new Date()
 const calYear = ref(today.getFullYear())
 const calMonth = ref(today.getMonth() + 1)
+
+// 通过日期树/搜索等途径切换日志日期时,日历自动同步到对应月份
+watch(
+  () => store.currentDate,
+  (d) => {
+    if (!d) return
+    const [y, m] = d.split('-').map(Number)
+    if (!y || !m) return
+    calYear.value = y
+    calMonth.value = m
+  }
+)
 const todayStr = today.toISOString().slice(0, 10)
 const daysInMonth = computed(() => new Date(calYear.value, calMonth.value, 0).getDate())
 const firstDayOfWeek = computed(() => {
@@ -798,8 +810,8 @@ onUnmounted(() => {
                  placeholder="(点击添加标题)" @input="onTitleInput" @keydown.enter.prevent="saveTitle" @blur="saveTitle" />
         </div>
 
-        <div class="flex-1 overflow-hidden" style="min-width: 0;">
-          <div class="editor-layout h-full">
+        <div class="flex-1 overflow-hidden" style="min-width: 0; display: flex; flex-direction: column;">
+          <div class="editor-layout notes-editor-layout">
             <YuqueRichText
               v-if="store.activeNotebookId"
               :key="store.currentDiary?.id || 'empty'"
@@ -1192,15 +1204,16 @@ onUnmounted(() => {
   content: '';
   position: absolute;
   bottom: 1px;
-  width: 3px;
-  height: 3px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--color-primary-400);
+  background: var(--primary);
 }
 .cal-day.is-today.has-diary::after { background: var(--primary-foreground); }
 
 /* ── 编辑器 ── */
-.editor-layout { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.editor-layout { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.editor-layout :deep(*) { min-height: 0; }
 .editor-layout :deep(.ne-editor) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .editor-layout :deep(.ne-editor-box) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .editor-layout :deep(.ne-editor-wrap) { flex: 1; min-height: 0; overflow-y: auto !important; }
@@ -1515,4 +1528,16 @@ onUnmounted(() => {
 .context-item:hover { background: var(--muted); color: var(--ink); }
 .context-item.danger { color: var(--state-error); }
 .context-item.danger:hover { background: rgba(220, 38, 38, 0.08); }
+</style>
+
+<style>
+/* 日志编辑器滚动链(非 scoped:组件内部 DOM 无 scoped 属性) */
+.notes-editor-layout > div,
+.notes-editor-layout > div > div {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 </style>

@@ -184,8 +184,11 @@ export const useProjectStore = defineStore('project', () => {
 
   // ── 跟进记录 ──
   async function addFollowUp(taskId: string, text: string) {
-    const today = new Date().toISOString().slice(0, 10)
-    const f = await AddFollowUp(taskId, today, text)
+    // 记录精确到秒的本地时间(YYYY-MM-DD HH:mm:ss),列表按时间倒序展示
+    const now = new Date()
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const ts = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+    const f = await AddFollowUp(taskId, ts, text)
     if (f) {
       const t = allTasks.value.find(x => x.id === taskId)
       if (t) {
