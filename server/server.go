@@ -8,8 +8,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// NewRouter 构建路由。assets 为前端静态资源(由 main 通过 go:embed 注入),
-// 为 nil(测试环境)时仅注册 API。
+// NewRouter 构建路由。assets 为前端静态资源根(index.html 直接可见,
+// 由 main 通过 go:embed all:frontend/dist 后 fs.Sub 注入),为 nil 时仅注册 API。
 func NewRouter(assets fs.FS) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
@@ -25,10 +25,7 @@ func NewRouter(assets fs.FS) *gin.Engine {
 	registerMiscRoutes(api)
 
 	if assets != nil {
-		sub, err := fs.Sub(assets, "frontend/dist")
-		if err != nil {
-			panic("frontend/dist not found in embedded assets: " + err.Error())
-		}
+		sub := assets
 		r.NoRoute(func(c *gin.Context) {
 			path := c.Request.URL.Path
 			if strings.HasPrefix(path, "/api/") {
@@ -40,9 +37,12 @@ func NewRouter(assets fs.FS) *gin.Engine {
 				c.FileFromFS(path, http.FS(sub))
 				return
 			}
-			c.FileFromFS("/", http.FS(sub))
+			if data, err := fs.ReadFile(sub, "index.html"); err == nil {
+				c.Data(http.StatusOK, "text/html; charset=utf-8", data)
+				return
+			}
+			c.String(http.StatusInternalServerError, "index.html missing")
 		})
-		r.StaticFS("/", http.FS(sub))
 	} else {
 		r.NoRoute(func(c *gin.Context) {
 			if strings.HasPrefix(c.Request.URL.Path, "/api/") {
