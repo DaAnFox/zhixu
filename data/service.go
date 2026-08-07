@@ -311,6 +311,23 @@ func FindDiary(notebookID, date string) (*Diary, error) {
 	return findDiary(notebookID, date)
 }
 
+// GetDiary 按 id 查询单篇日记(供搜索结果跳转)。
+func GetDiary(id string) (*Diary, error) {
+	rows, err := db.Query("SELECT id, notebook_id, date, title, weather, mood, content, tags, created_at, updated_at FROM diaries WHERE id = ?", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list, err := scanDiaries(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return nil, fmt.Errorf("diary not found: %s", id)
+	}
+	return list[0], nil
+}
+
 // CreateDiary 创建一篇新日记（仅由前端在用户输入内容后主动调用）
 func CreateDiary(notebookID, date, title string) (*Diary, error) {
 	t := time.Now()

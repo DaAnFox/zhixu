@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, nextTick, onErrorCaptured, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { useKnowledgeStore } from '../stores/knowledge'
+import { useNotesStore } from '../stores/notes'
 import { useSettingsStore } from '../stores/settings'
 import { toolbarOptions, FONT_SCHEMES } from '../config/settings-schema'
 import { registerAction, unregisterAction, loadEngineShortcuts } from '../utils/shortcut-manager'
@@ -8,6 +10,8 @@ import { cleanPaste } from '../utils/paste-cleaner'
 import { YuqueRichText } from 'yuque-editor-core/vue'
 import type { YuqueEditorRef, UploadResult } from 'yuque-editor-core/editor'
 import FloatToolbar from '../components/FloatToolbar.vue'
+import {searchAll, type SearchResult} from '../api/knowledge'
+import {GetDiary} from '../api/diaries'
 import {
   FileAddOutlined,
   SearchOutlined,
@@ -22,6 +26,35 @@ import * as systemApi from '../api/system'
 
 const store = useKnowledgeStore()
 const settings = useSettingsStore()
+const router = useRouter()
+
+// ── 全文搜索 ──
+const searchText = ref('')
+const searchResults = ref<SearchResult[]>([])
+
+async function onSearch() {
+  const q = searchText.value.trim()
+  if (q.length < 2) {
+    searchResults.value = []
+    return
+  }
+  searchResults.value = await searchAll(q)
+}
+
+async function openSearchResult(r: SearchResult) {
+  searchResults.value = []
+  if (r.docType === 'knowledge') {
+    const doc = await store.loadDocContent(r.docId)
+    if (doc) await store.selectDocument(doc)
+  } else {
+    const d = await GetDiary(r.docId)
+    if (!d) return
+    const notes = useNotesStore()
+    await notes.selectNotebook(d.notebookId)
+    await notes.ensureDiaryForDate(d.date)
+    router.push({name: 'notes'})
+  }
+}
 
 /** 按设置生成隐藏工具栏按钮的 CSS 规则（限定在引擎编辑器容器内） */
 const toolbarHideStyle = computed(() => {
@@ -1537,6 +1570,29 @@ onUnmounted(() => {
         <div v-else class="tabs-empty">暂无打开的文档</div>
       </div>
 
+      <!-- 全文搜索 -->
+      <div class="kb-search-wrap">
+        <a-input-search
+          v-model:value="searchText"
+          placeholder="搜索知识库/日志(≥2 字)"
+          allow-clear
+          style="width: 260px"
+          @search="onSearch"
+        />
+        <div v-if="searchResults.length > 0" class="kb-search-results">
+          <div
+            v-for="r in searchResults"
+            :key="r.docType + r.docId"
+            class="kb-search-item"
+            @click="openSearchResult(r)"
+          >
+            <span class="kb-search-type">{{ r.docType === 'knowledge' ? '知识' : '日志' }}</span>
+            <span class="kb-search-title">{{ r.title || '(无标题)' }}</span>
+            <span class="kb-search-snippet">{{ r.snippet }}</span>
+          </div>
+        </div>
+      </div>
+
       <!-- 编辑区域 -->
       <div class="editor-layout" v-if="store.currentDoc">
         <!-- 文档主标题输入区 -->
@@ -2599,6 +2655,68 @@ onUnmounted(() => {
 
 .tree-container::-webkit-scrollbar-thumb:hover {
   background: var(--color-neutral-400);
+}
+
+/* ── 全文搜索 ── */
+.kb-search-wrap {
+  position: relative;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kb-search-results {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 12px;
+  right: 12px;
+  z-index: 60;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-2);
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px;
+}
+.kb-search-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+.kb-search-item:hover { background: var(--muted); }
+.kb-search-type {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--primary);
+  background: rgba(79, 109, 247, 0.10);
+  border-radius: var(--radius-sm);
+  padding: 1px 6px;
+}
+.kb-search-title {
+  flex-shrink: 0;
+  max-width: 160px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kb-search-snippet {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 </style>

@@ -32,6 +32,21 @@ func registerMiscRoutes(r *gin.RouterGroup) {
 	r.PUT("/settings/:key", setSetting)
 	r.POST("/window/open", openWindow)
 	r.POST("/window/hotkey", setWindowHotkey)
+	r.GET("/search", searchAll)
+}
+
+func searchAll(c *gin.Context) {
+	q := c.Query("q")
+	if q == "" {
+		OK(c, []data.SearchResult{})
+		return
+	}
+	results, err := data.Search(q)
+	if err != nil {
+		internal(c, "检索失败")
+		return
+	}
+	OK(c, results)
 }
 
 type cryptoEnableReq struct {

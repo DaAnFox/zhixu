@@ -25,6 +25,7 @@ func registerNotebookRoutes(r *gin.RouterGroup) {
 	r.GET("/notebooks/:id/diaries", listDiaries)
 	r.GET("/notebooks/:id/diaries/:date", findDiary)
 	r.GET("/notebooks/:id/diary-dates", listDiaryDates)
+	r.GET("/diaries/:id", getDiaryByID)
 	r.POST("/diaries", createDiary)
 	r.PATCH("/diaries/:id", updateDiary)
 	r.DELETE("/diaries/:id", deleteDiary)
@@ -32,6 +33,15 @@ func registerNotebookRoutes(r *gin.RouterGroup) {
 	r.GET("/notebooks/:id/tags", listDiaryTags)
 	r.POST("/notebooks/:id/tags", addDiaryTag)
 	r.DELETE("/notebooks/:id/tags/:name", removeDiaryTag)
+}
+
+func getDiaryByID(c *gin.Context) {
+	d, err := data.GetDiary(c.Param("id"))
+	if err != nil {
+		notFound(c, "日记不存在")
+		return
+	}
+	OK(c, d)
 }
 
 func listNotebooks(c *gin.Context) {
