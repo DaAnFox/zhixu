@@ -23,6 +23,9 @@ func main() {
 		MinWidth:  820,
 		MinHeight: 600,
 		WindowStartState: options.Maximised,
+		// 启动时窗口先隐藏，前端就绪后由 runtime.WindowShow() 以最大化状态显示
+		// （避免 WebView 渲染完成前闪现 1024x768 的深色小窗——"黑框一闪"）
+		StartHidden: true,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},

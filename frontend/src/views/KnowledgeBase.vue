@@ -2,8 +2,9 @@
 import { ref, computed, watch, onMounted, nextTick, onErrorCaptured, onUnmounted } from 'vue'
 import { useKnowledgeStore } from '../stores/knowledge'
 import { useSettingsStore } from '../stores/settings'
-import { toolbarOptions } from '../config/settings-schema'
+import { toolbarOptions, FONT_SCHEMES } from '../config/settings-schema'
 import { registerAction, unregisterAction, loadEngineShortcuts } from '../utils/shortcut-manager'
+import { cleanPaste } from '../utils/paste-cleaner'
 import { YuqueRichText } from 'yuque-editor-core/vue'
 import type { YuqueEditorRef, UploadResult } from 'yuque-editor-core/editor'
 import FloatToolbar from '../components/FloatToolbar.vue'
@@ -32,11 +33,33 @@ const toolbarHideStyle = computed(() => {
 /** 暗黑模式（引擎级设置） */
 const editorDarkMode = computed(() => settings.getValue('knowledge', 'darkMode') === 'true')
 
-/** 默认字号（引擎级设置，12-40） */
-const editorFontSize = computed(() => {
-  const v = Number(settings.getValue('knowledge', 'defaultFontSize'))
-  return v >= 12 && v <= 40 ? v : 15
+/** 四档字号方案：正文与标题联动 */
+const fontScheme = computed(() => {
+  const s = settings.getValue('knowledge', 'fontSizeScheme')
+  return FONT_SCHEMES[s] || FONT_SCHEMES.standard
 })
+const editorFontSize = computed(() => fontScheme.value.body)
+
+/** 标题字号样式注入（覆盖引擎默认 28/24/20） */
+const headingStyle = computed(() => {
+  const m = fontScheme.value
+  return `
+    .ne-editor ne-h1 { font-size: ${m.h1}px !important; line-height: ${m.h1 + 8}px !important; }
+    .ne-editor ne-h2 { font-size: ${m.h2}px !important; line-height: ${m.h2 + 8}px !important; }
+    .ne-editor ne-h3 { font-size: ${m.h3}px !important; line-height: ${m.h3 + 8}px !important; }
+  `
+})
+let headingStyleEl: HTMLStyleElement | null = null
+function applyHeadingStyle() {
+  document.querySelectorAll('[data-heading-style]').forEach(el => el.remove())
+  headingStyleEl = null
+  if (!headingStyle.value) return
+  headingStyleEl = document.createElement('style')
+  headingStyleEl.dataset.headingStyle = '1'
+  document.head.appendChild(headingStyleEl)
+  headingStyleEl.textContent = headingStyle.value
+}
+watch(headingStyle, applyHeadingStyle)
 
 /** 选中文字浮动工具栏开关（默认开启） */
 const floatToolbarEnabled = computed(() => settings.getValue('knowledge', 'floatToolbar') !== 'false')
@@ -189,6 +212,87 @@ let switchSeq = 0
  */
 let editorLoaded = false
 
+/**
+ * 光标位置记忆：按 docId 存储光标在编辑器纯文本中的字符偏移量。
+ * 切换文档 / 组件卸载前保存，内容注入后恢复。
+ */
+const cursorOffsets = new Map<string, number>()
+
+/** 保存当前光标位置到 cursorOffsets（按当前活动文档 ID 存储） */
+function saveCursorOffset() {
+  if (!store.activeTabId) return
+  const engine = document.querySelector('.ne-engine')
+  if (!engine) return
+  const sel = window.getSelection()
+  if (!sel || !sel.rangeCount) return
+  const range = sel.getRangeAt(0)
+  if (!engine.contains(range.startContainer)) return
+
+  // 用 TreeWalker 累计光标前的文本字符数
+  const walker = document.createTreeWalker(engine, NodeFilter.SHOW_TEXT)
+  let offset = 0
+  let node: Node | null
+  while ((node = walker.nextNode())) {
+    if (node === range.startContainer) {
+      offset += range.startOffset
+      break
+    }
+    offset += (node.textContent || '').length
+  }
+  cursorOffsets.set(store.activeTabId, offset)
+}
+
+/** 恢复光标位置（从 cursorOffsets 读取目标文档的偏移量） */
+function restoreCursorOffset(docId: string) {
+  const offset = cursorOffsets.get(docId)
+  if (offset === undefined) return
+  const engine = document.querySelector('.ne-engine')
+  if (!engine) return
+
+  // 用 TreeWalker 遍历到目标偏移所在的文本节点
+  const walker = document.createTreeWalker(engine, NodeFilter.SHOW_TEXT)
+  let accumulated = 0
+  let node: Node | null
+  while ((node = walker.nextNode())) {
+    const textLen = (node.textContent || '').length
+    if (accumulated + textLen >= offset) {
+      // 目标偏移在此节点内
+      const sel = window.getSelection()
+      if (!sel) return
+      const range = document.createRange()
+      range.setStart(node, Math.min(offset - accumulated, textLen))
+      range.collapse(true)
+      sel.removeAllRanges()
+      sel.addRange(range)
+      // 滚动到光标位置
+      const rect = range.getBoundingClientRect()
+      if (rect.top || rect.left) {
+        const container = document.querySelector('.editor-scroll-wrap')
+        if (container) {
+          const containerRect = container.getBoundingClientRect()
+          if (rect.top < containerRect.top || rect.bottom > containerRect.bottom) {
+            (range.startContainer.parentElement as HTMLElement)?.scrollIntoView({ block: 'center' })
+          }
+        }
+      }
+      return
+    }
+    accumulated += textLen
+  }
+  // 偏移超出范围（内容可能已变化），光标放末尾
+  const lastChild = engine.lastElementChild
+  if (lastChild) {
+    const sel = window.getSelection()
+    if (sel) {
+      const range = document.createRange()
+      range.selectNodeContents(lastChild)
+      range.collapse(false)
+      sel.removeAllRanges()
+      sel.addRange(range)
+    }
+  }
+}
+
 /** 获取光标所在的块级内容元素（段落/标题/列表项等） */
 function getCaretBlock(): Element | null {
   const sel = window.getSelection()
@@ -309,10 +413,16 @@ let pendingSave: { docId: string; content: string; title: string } | null = null
 function flushPendingSave() {
   if (pendingSave) {
     const { docId, content, title } = pendingSave
+    const contentLen = content.length
+    console.log(`%c[Save] flushPendingSave → docId=${docId}, title="${title}", contentLen=${contentLen}`, 'color:#4F6DF7;font-weight:bold')
     pendingSave = null
-    store.saveDocument(docId, { title, content }).catch(e => {
-      console.error('[Editor] 防抖保存失败:', e)
+    store.saveDocument(docId, { title, content }).then(() => {
+      console.log(`%c[Save] ✅ 保存成功 docId=${docId}`, 'color:#16A34A')
+    }).catch(e => {
+      console.error(`[Save] ❌ 保存失败 docId=${docId}:`, e)
     })
+  } else {
+    console.log('%c[Save] flushPendingSave → 无待保存内容', 'color:#9CA3AF')
   }
   if (saveTimer) {
     clearTimeout(saveTimer)
@@ -320,8 +430,65 @@ function flushPendingSave() {
   }
 }
 
+/**
+ * 粘贴清理：图片放行（微信截图等走原生），HTML/Markdown/纯文本走白名单清理。
+ * capture 阶段拦截，确保在编辑器引擎处理前 preventDefault。
+ */
+function handleEditorPaste(e: ClipboardEvent) {
+  const result = cleanPaste(e)
+  if (!result.handled) return
+  e.preventDefault()
+  e.stopPropagation()
+  if (result.html) {
+    // appendContent 内部调用 execCommand("insertAtSelection", "text/html", content)，
+    // 在光标处插入清理后的 HTML（命名虽叫 append，实为光标处插入）
+    try {
+      editorRef.value?.appendContent(result.html, false)
+    } catch (err) {
+      console.error('[Editor] 粘贴插入失败:', err)
+    }
+  }
+}
+
+/**
+ * 失焦立即保存：焦点离开编辑器容器时主动 flush，避免必须等 2 秒防抖。
+ * 注意：不能用 document 全局 focusout 监听——编辑器内部操作（删除/选中/快捷键）
+ * 会频繁触发 DOM 焦点变化，误判为"离开编辑器"导致 flush 竞态，
+ * 造成内容删不掉、快捷键失效等问题。
+ * 改为绑定到 .editor-scroll-wrap 容器上的 blur 事件，仅在焦点真正离开编辑器时触发。
+ */
+function handleEditorBlur(e: Event) {
+  if (!pendingSave) return
+  const fe = e as FocusEvent
+  const related = fe.relatedTarget as Node | null
+  const editorWrap = document.querySelector('.editor-scroll-wrap')
+  if (editorWrap && related && editorWrap.contains(related)) return
+  flushPendingSave()
+}
+
+/** 窗口关闭前兜底保存 */
+function handleBeforeUnload() {
+  flushPendingSave()
+}
+
+/** 绑定/解绑编辑器容器 blur 监听（onLoad 后 DOM 就绪才能绑定） */
+let editorBlurBound = false
+function bindEditorBlur() {
+  if (editorBlurBound) return
+  const editorWrap = document.querySelector('.editor-scroll-wrap')
+  if (!editorWrap) return
+  editorWrap.addEventListener('blur', handleEditorBlur as EventListener)
+  editorBlurBound = true
+}
+function unbindEditorBlur() {
+  const editorWrap = document.querySelector('.editor-scroll-wrap')
+  if (editorWrap) editorWrap.removeEventListener('blur', handleEditorBlur as EventListener)
+  editorBlurBound = false
+}
+
 /** 包装 tab 切换：先保存未落盘修改，清理待注入定时器，再切文档并加载目标内容 */
 async function switchTabWithFlush(docId: string) {
+  saveCursorOffset()
   flushPendingSave()
   clearInjectTimer() // 清理旧注入定时器 + 暂存内容（防止旧定时器把内容注入新组件）
   const seq = ++switchSeq
@@ -346,8 +513,10 @@ async function switchTabWithFlush(docId: string) {
 
 /** 包装 tab 关闭：先保存未落盘修改，清理待注入定时器，再关闭 */
 function closeTabWithFlush(docId: string) {
+  saveCursorOffset()
   flushPendingSave()
   clearInjectTimer()
+  cursorOffsets.delete(docId)
   store.closeTab(docId)
 }
 
@@ -435,10 +604,12 @@ function parseOutline() {
     }
     const parser = new DOMParser()
     const doc = parser.parseFromString(html, 'text/html')
-    const headings = doc.querySelectorAll('h1, h2, h3, h4, h5, h6')
+    // 大纲只保留 1-3 级标题（PRD：456 级不显示）
+    const headings = doc.querySelectorAll('h1, h2, h3')
     const items: OutlineItem[] = []
     headings.forEach((h, idx) => {
       const level = parseInt(h.tagName.substring(1))
+      if (level > 3) return
       items.push({
         level,
         text: (h.textContent || '').trim(),
@@ -457,7 +628,7 @@ function scrollToHeading(item: OutlineItem) {
   const engine = document.querySelector('.ne-editor .ne-engine')
   if (!engine) return
   // yuque-editor-core 将标题渲染为自定义元素 ne-h1 / ne-h2 ... 而非标准 h1/h2
-  const headingEls = engine.querySelectorAll('ne-h1, ne-h2, ne-h3, ne-h4, ne-h5, ne-h6')
+  const headingEls = engine.querySelectorAll('ne-h1, ne-h2, ne-h3')
   const idx = parseInt(item.id.replace('heading-', ''))
   if (headingEls[idx]) {
     headingEls[idx].scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -476,6 +647,80 @@ function scrollToHeading(item: OutlineItem) {
 const contextMenu = ref<{ visible: boolean; x: number; y: number; node: any; type: 'category' | 'doc' }>({
   visible: false, x: 0, y: 0, node: null, type: 'category'
 })
+const contextMenuEl = ref<HTMLElement | null>(null)
+
+// ── 新建分类弹窗（支持根目录/同级/子级） ──
+const newCatParentId = ref<string | null>(null)
+const newCatInputRef = ref<HTMLInputElement | null>(null)
+function openNewCat(parentId: string | null = null) {
+  newCatParentId.value = parentId
+  newCatName.value = ''
+  showNewCatModal.value = true
+}
+watch(showNewCatModal, async (v) => {
+  if (!v) return
+  await nextTick()
+  newCatInputRef.value?.focus()
+})
+
+// ── 重命名弹窗（分类/文档通用，PRD 样式对齐 TODO） ──
+const renameTarget = ref<{node: any, type: 'category' | 'doc'} | null>(null)
+const renameValue = ref('')
+const renameInputRef = ref<HTMLInputElement | null>(null)
+const renameVisible = computed({
+  get: () => renameTarget.value !== null,
+  set: (v: boolean) => { if (!v) renameTarget.value = null },
+})
+function openRename(node: any, type: 'category' | 'doc') {
+  renameTarget.value = {node, type}
+  renameValue.value = type === 'category' ? node.name : node.title
+}
+async function onRenameConfirm() {
+  const t = renameTarget.value
+  if (!t) return
+  const name = renameValue.value.trim()
+  if (!name) return
+  if (t.type === 'category') {
+    await store.renameCategory(t.node.id, name)
+  } else {
+    await store.saveDocument(t.node.id, {title: name})
+  }
+  renameTarget.value = null
+}
+watch(renameVisible, async (v) => {
+  if (!v) return
+  await nextTick()
+  renameInputRef.value?.focus()
+  renameInputRef.value?.select()
+})
+
+// ── 删除确认弹窗（分类/文档，PRD 样式对齐 TODO） ──
+function countCategoryDocs(node: any): number {
+  let n = (node.docs || []).length
+  for (const c of node.children || []) n += countCategoryDocs(c)
+  return n
+}
+const confirmDeleteCat = ref<any>(null)
+const confirmDeleteCatVisible = computed({
+  get: () => confirmDeleteCat.value !== null,
+  set: (v: boolean) => { if (!v) confirmDeleteCat.value = null },
+})
+const deleteCatDocCount = computed(() => confirmDeleteCat.value ? countCategoryDocs(confirmDeleteCat.value) : 0)
+async function onConfirmDeleteCat() {
+  if (!confirmDeleteCat.value) return
+  await store.deleteCategory(confirmDeleteCat.value.id)
+  confirmDeleteCat.value = null
+}
+const confirmDeleteDoc = ref<any>(null)
+const confirmDeleteDocVisible = computed({
+  get: () => confirmDeleteDoc.value !== null,
+  set: (v: boolean) => { if (!v) confirmDeleteDoc.value = null },
+})
+async function onConfirmDeleteDoc() {
+  if (!confirmDeleteDoc.value) return
+  await store.deleteDocument(confirmDeleteDoc.value.id)
+  confirmDeleteDoc.value = null
+}
 
 const filteredDocs = computed(() => {
   if (!isSearching.value) return []
@@ -509,6 +754,8 @@ async function selectDocument(doc: any) {
   searchKeyword.value = ''
   const seq = ++switchSeq
 
+  // 保存当前文档光标位置
+  saveCursorOffset()
   // 先保存当前文档的未落盘修改，再切换（防抖保存竞态修复）
   flushPendingSave()
   // 清理旧注入定时器（快速切换时防止旧内容注入新组件）
@@ -546,6 +793,7 @@ async function selectDocument(doc: any) {
 }
 
 function handleEditorChange(value: string) {
+  console.log(`%c[Change] handleEditorChange → contentLen=${value.length}`, 'color:#5C6370')
   editorContent.value = value
   store.markModified(store.activeTabId!)
   parseOutline()
@@ -594,8 +842,13 @@ function selectAllInEditor() {
 
 /** 尝试注入待加载内容（编辑器 api 就绪后由 onLoad 调用；内容就绪后由切换流程调用） */
 function tryInjectPending() {
-  if (pendingContent.value === null) return
+  if (pendingContent.value === null) {
+    console.log('%c[Inject] tryInjectPending → pendingContent 为 null，跳过', 'color:#9CA3AF')
+    return
+  }
   const content = pendingContent.value
+  const contentLen = content.length
+  console.log(`%c[Inject] tryInjectPending → 准备注入，contentLen=${contentLen}, editorLoaded=${editorLoaded}`, 'color:#4F6DF7;font-weight:bold')
   pendingContent.value = null
   if (injectTimer) clearTimeout(injectTimer)
   // 编辑器 onLoad 触发时，yuque-editor-core 的 vue 组件内部 api 还未赋值
@@ -604,25 +857,31 @@ function tryInjectPending() {
     injectTimer = null
     try {
       if (editorRef.value && typeof editorRef.value.setContent === 'function') {
+        console.log(`%c[Inject] ✅ setContent 调用，contentLen=${contentLen}`, 'color:#16A34A')
         editorRef.value.setContent(content, 'text/html')
         editorContent.value = content
         isSwitching.value = false
         setTimeout(parseOutline, 200)
 
-        // 自动聚焦到第一个正文段落开头，保证工具栏快捷插入（insert-card）可用
+        // 恢复光标位置（有记录则恢复到之前位置，无记录则聚焦到首个段落）
         setTimeout(() => {
-          const engine = document.querySelector('.ne-engine')
-          const firstP = engine?.querySelector('ne-p')
-          if (firstP) {
-            const range = document.createRange()
-            range.selectNodeContents(firstP)
-            range.collapse(true)
-            const sel = window.getSelection()
-            sel?.removeAllRanges()
-            sel?.addRange(range)
-            firstP.scrollIntoView({ block: 'nearest' })
+          const docId = store.activeTabId
+          if (docId && cursorOffsets.has(docId)) {
+            restoreCursorOffset(docId)
           } else {
-            editorRef.value?.focusToStart()
+            const engine = document.querySelector('.ne-engine')
+            const firstP = engine?.querySelector('ne-p')
+            if (firstP) {
+              const range = document.createRange()
+              range.selectNodeContents(firstP)
+              range.collapse(true)
+              const sel = window.getSelection()
+              sel?.removeAllRanges()
+              sel?.addRange(range)
+              firstP.scrollIntoView({ block: 'nearest' })
+            } else {
+              editorRef.value?.focusToStart()
+            }
           }
         }, 300)
       } else {
@@ -637,8 +896,11 @@ function tryInjectPending() {
 }
 
 function handleEditorLoad() {
+  console.log(`%c[Load] handleEditorLoad 触发，activeTabId=${store.activeTabId}, pendingContent=${pendingContent.value !== null ? `len=${pendingContent.value.length}` : 'null'}`, 'color:#4F6DF7;font-weight:bold')
   isEditorLoading.value = false
   editorLoaded = true
+  // 绑定编辑器容器 blur 监听（仅在焦点真正离开编辑器时触发 flush）
+  bindEditorBlur()
   // 枚举引擎内置快捷键（供快捷键设置展示与键位映射）
   const editorEl = document.querySelector('.ne-editor') as any
   const svc = editorEl?.editor?.renderer?._$services?.IHotKeyRendererService
@@ -662,6 +924,12 @@ function handleEditorLoad() {
   setTimeout(async () => {
     const container = document.querySelector('.editor-scroll-wrap')
     if (!container) return
+    // 绑定守卫：.editor-scroll-wrap 是 YuqueRichText 的父容器，切换文档时
+    // YuqueRichText 重建触发 onLoad，但 container 始终是同一个 DOM。
+    // 若不拦截，dblclick 监听器会叠加 N 个 → N 个 viewerjs 模态层重叠，
+    // 关闭预览时叉号要点 N 次才能关完。同一容器只绑定一次。
+    if ((container as any).__imageViewerBound) return
+    ;(container as any).__imageViewerBound = true
     try {
       const Viewer = (await import('viewerjs')).default
       await import('viewerjs/dist/viewer.css' as string)
@@ -833,6 +1101,19 @@ function showContextMenu(e: MouseEvent, node: any, type: 'category' | 'doc') {
   e.stopPropagation()
   e.preventDefault()
   contextMenu.value = { visible: true, x: e.clientX, y: e.clientY, node, type }
+  // 边缘避让：菜单不超出视口（PRD 交互原型）
+  nextTick(() => {
+    const el = contextMenuEl.value
+    if (!el || !contextMenu.value.visible) return
+    const rect = el.getBoundingClientRect()
+    let {x, y} = contextMenu.value
+    if (x + rect.width > window.innerWidth) x = window.innerWidth - rect.width - 8
+    if (y + rect.height > window.innerHeight) y = window.innerHeight - rect.height - 8
+    if (x < 8) x = 8
+    if (y < 8) y = 8
+    contextMenu.value.x = x
+    contextMenu.value.y = y
+  })
   const closeMenu = () => {
     contextMenu.value.visible = false
     document.removeEventListener('click', closeMenu)
@@ -850,45 +1131,26 @@ async function handleMenuAction(action: string) {
 
   try {
     if (action === 'newSibling') {
-      // 新增同级目录
-      const name = prompt('请输入分类名称')
-      if (name) {
-        await store.addCategory(name, node.parentId || null)
-      }
+      openNewCat(node.parentId || null)
     } else if (action === 'newSub') {
-      // 新增子级目录
-      const name = prompt('请输入分类名称')
-      if (name) {
-        await store.addCategory(name, node.id)
-        expandedKeys.value.add(node.id)
-      }
+      openNewCat(node.id)
     } else if (action === 'newDoc') {
       // 在当前分类下新增文档
       await createDocument(node.id)
       expandedKeys.value.add(node.id)
     } else if (action === 'rename') {
-      const newName = prompt('请输入新名称', node.name)
-      if (newName) {
-        await store.renameCategory(node.id, newName)
-      }
+      openRename(node, 'category')
     } else if (action === 'renameDoc') {
-      const newName = prompt('请输入新名称', node.title)
-      if (newName) {
-        await store.saveDocument(node.id, { title: newName })
-      }
+      openRename(node, 'doc')
     } else if (action === 'moveDoc') {
       // 打开移动弹窗，选择目标分类
       moveTargetDoc.value = node
       moveTargetCatId.value = ''
       showMoveDocModal.value = true
     } else if (action === 'delete') {
-      if (confirm(`确定删除分类 "${node.name}" 吗？\n该分类下的所有子分类和文档也将被删除。`)) {
-        await store.deleteCategory(node.id)
-      }
+      confirmDeleteCat.value = node
     } else if (action === 'deleteDoc') {
-      if (confirm(`确定删除文档 "${node.title}" 吗？`)) {
-        await store.deleteDocument(node.id)
-      }
+      confirmDeleteDoc.value = node
     }
   } catch (e) {
     console.error('菜单操作失败:', e)
@@ -899,11 +1161,14 @@ async function handleMenuAction(action: string) {
 async function createCategory() {
   const name = newCatName.value.trim()
   if (!name) return
+  const parentId = newCatParentId.value
   showNewCatModal.value = false
   newCatName.value = ''
+  newCatParentId.value = null
   await nextTick()
   try {
-    await store.addCategory(name, null)
+    await store.addCategory(name, parentId)
+    if (parentId) expandedKeys.value.add(parentId)
   } catch (e) {
     console.error('创建分类失败:', e)
     alert('创建分类失败: ' + (e instanceof Error ? e.message : String(e)))
@@ -928,13 +1193,20 @@ async function createDocument(categoryId?: string) {
 }
 
 // 防抖保存：捕获触发时文档快照，切换 tab 前由 flushPendingSave 主动落盘
-watch(editorContent, () => {
+watch(editorContent, (newVal) => {
   if (!store.currentDoc) return
   // 切换中：editorContent 被主动清空，禁止记录空快照（防覆盖保存）
-  if (isSwitching.value) return
+  if (isSwitching.value) {
+    console.log(`%c[Watch] editorContent 变化被忽略（isSwitching=true），len=${newVal.length}`, 'color:#D97706')
+    return
+  }
   // 切换/注入未完成时（pendingContent 尚存）不记录空内容快照，
   // 防止"切换瞬间清空 editorContent"把新文档覆盖为空（防抖保存竞态）
-  if (pendingContent.value !== null && !editorContent.value) return
+  if (pendingContent.value !== null && !editorContent.value) {
+    console.log(`%c[Watch] editorContent 变化被忽略（pendingContent 尚存且内容为空），len=${newVal.length}`, 'color:#D97706')
+    return
+  }
+  console.log(`%c[Watch] editorContent 变化 → 记录快照 docId=${store.currentDoc.id}, contentLen=${newVal.length}`, 'color:#4F6DF7')
   pendingSave = {
     docId: store.currentDoc.id,
     content: editorContent.value,
@@ -958,10 +1230,17 @@ watch(
 )
 
 onMounted(async () => {
+  console.log('%c[Lifecycle] onMounted 开始', 'color:#D97706;font-weight:bold')
   // 加载设置（slash 组件/工具栏显隐），完成后编辑器 onLoad 会自动应用
   await settings.load()
   applyToolbarHide()
+  applyHeadingStyle()
   document.addEventListener('keydown', handleSlashInList)
+  // 粘贴清理：capture 拦截在编辑器引擎处理前处理
+  // 失焦保存：在编辑器容器 blur 时触发（见 bindEditorBlur），不在全局 focusout 监听
+  // 窗口关闭前兜底保存
+  document.addEventListener('paste', handleEditorPaste, true)
+  window.addEventListener('beforeunload', handleBeforeUnload)
 
   // 注册快捷键动作：编辑器操作 + 字体/高亮颜色
   registerAction('editorSelectAll', selectAllInEditor)
@@ -988,6 +1267,32 @@ onMounted(async () => {
     store.loadCategories(),
     store.loadDocuments()
   ])
+  console.log(`%c[Lifecycle] onMounted → 文档列表加载完成，activeTabId=${store.activeTabId}, openTabs=${store.openTabs.length}`, 'color:#D97706')
+
+  // 组件重新挂载时（如从设置页切回），恢复当前活动文档的内容
+  // loadDocuments 返回的列表不含 content，需要单独加载完整内容
+  if (store.activeTabId) {
+    console.log(`%c[Lifecycle] onMounted → 加载活动文档内容 docId=${store.activeTabId}`, 'color:#D97706')
+    await store.loadDocContent(store.activeTabId)
+    const doc = store.currentDoc
+    if (doc) {
+      const contentLen = (doc.content || '').length
+      console.log(`%c[Lifecycle] onMounted → 文档内容已加载 docId=${doc.id}, title="${doc.title}", contentLen=${contentLen}`, 'color:#D97706;font-weight:bold')
+      pendingContent.value = doc.content || ''
+      docTitle.value = doc.title
+      isSwitching.value = true
+      isEditorLoading.value = true
+      // 若编辑器已完成加载（onLoad 早于内容就绪），主动触发注入。
+      // 注意：不能在此处把 editorLoaded 重置为 false——script setup 每次实例化时
+      // 该变量本就是 false，重置只会覆盖"onLoad 已触发"的真实状态，
+      // 导致 tryInjectPending 永假、内容永远无法注入（模块切回后内容不显示的回归根因）。
+      if (editorLoaded) tryInjectPending()
+    } else {
+      console.log('%c[Lifecycle] onMounted → currentDoc 为 null，无内容可恢复', 'color:#DC2626')
+    }
+  } else {
+    console.log('%c[Lifecycle] onMounted → 无 activeTabId，跳过内容恢复', 'color:#9CA3AF')
+  }
 
   // 默认展开所有根分类
   for (const cat of store.treeData) {
@@ -1007,7 +1312,12 @@ onMounted(async () => {
 
 // 组件卸载时清理键盘监听（防止跨组件泄漏）
 onUnmounted(() => {
+  saveCursorOffset()
+  flushPendingSave()
   document.removeEventListener('keydown', handleSlashInList)
+  document.removeEventListener('paste', handleEditorPaste, true)
+  window.removeEventListener('beforeunload', handleBeforeUnload)
+  unbindEditorBlur()
   slashPosObserver?.disconnect()
   slashPosObserver = null
   ;[
@@ -1024,7 +1334,7 @@ onUnmounted(() => {
     <aside class="kb-sidebar">
       <div class="sidebar-header">
         <div class="sidebar-title">
-          <span>📂</span>
+          <FolderOutlined class="sidebar-title-icon" />
           <span>知识</span>
         </div>
         <a-tooltip title="新建文档">
@@ -1184,7 +1494,7 @@ onUnmounted(() => {
       </div>
 
       <div class="sidebar-footer">
-        <button class="footer-btn" @click="showNewCatModal = true">
+        <button class="footer-btn" @click="openNewCat()">
           新建分类
         </button>
         <button class="footer-btn" @click="store.loadCategories()">
@@ -1298,7 +1608,7 @@ onUnmounted(() => {
       </div>
 
       <div v-else class="empty-state">
-        <div class="empty-icon">📄</div>
+        <div class="empty-icon"><FileOutlined /></div>
         <p class="empty-text">选择左侧文档开始编辑</p>
       </div>
     </main>
@@ -1307,6 +1617,7 @@ onUnmounted(() => {
     <Teleport to="body">
       <div
         v-if="contextMenu.visible"
+        ref="contextMenuEl"
         class="context-menu"
         :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
       >
@@ -1349,20 +1660,89 @@ onUnmounted(() => {
     <a-modal
       v-model:open="showNewCatModal"
       title="新建分类"
-      width="360px"
+      width="400px"
+      wrapClassName="zhixu-modal"
       :footer="null"
       :destroyOnClose="true"
+      @cancel="showNewCatModal = false"
     >
-      <a-input
-        v-model:value="newCatName"
-        placeholder="分类名称"
-        @pressEnter="createCategory"
-        autofocus
-        class="mb-4"
-      />
-      <div class="flex justify-end gap-2">
+      <label class="rename-label">分类名称</label>
+      <input ref="newCatInputRef" v-model="newCatName" class="rename-input"
+             placeholder="输入分类名称" maxlength="50"
+             @keyup.enter="createCategory" @keyup.esc="showNewCatModal = false" />
+      <div class="modal-actions">
         <a-button @click="showNewCatModal = false">取消</a-button>
         <a-button type="primary" @click="createCategory">创建</a-button>
+      </div>
+    </a-modal>
+
+    <!-- 重命名弹窗（分类/文档通用） -->
+    <a-modal
+      v-model:open="renameVisible"
+      :title="renameTarget?.type === 'category' ? '重命名分类' : '重命名文档'"
+      width="400px"
+      wrapClassName="zhixu-modal"
+      :footer="null"
+      :destroyOnClose="true"
+      @cancel="renameTarget = null"
+    >
+      <label class="rename-label">{{ renameTarget?.type === 'category' ? '分类名称' : '文档标题' }}</label>
+      <input ref="renameInputRef" v-model="renameValue" class="rename-input"
+             placeholder="输入新名称" maxlength="100"
+             @keyup.enter="onRenameConfirm" @keyup.esc="renameTarget = null" />
+      <div class="modal-actions">
+        <a-button @click="renameTarget = null">取消</a-button>
+        <a-button type="primary" @click="onRenameConfirm">确认</a-button>
+      </div>
+    </a-modal>
+
+    <!-- 删除确认弹窗（分类） -->
+    <a-modal
+      v-model:open="confirmDeleteCatVisible"
+      title="删除分类"
+      width="400px"
+      wrapClassName="zhixu-modal"
+      :footer="null"
+      :maskClosable="true"
+      @cancel="confirmDeleteCat = null"
+    >
+      <div class="confirm-content">
+        <div class="confirm-icon-wrap">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </div>
+        <div>
+          <p class="text-body">确定要删除分类 <span class="confirm-warn">{{ confirmDeleteCat?.name }}</span> 吗？</p>
+          <p class="text-caption mt-1">该分类及其子分类下共有 <span class="confirm-warn">{{ deleteCatDocCount }}</span> 篇文档，删除后文档将一并清除且不可恢复。</p>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <a-button @click="confirmDeleteCat = null">取消</a-button>
+        <a-button type="primary" danger @click="onConfirmDeleteCat">确认删除</a-button>
+      </div>
+    </a-modal>
+
+    <!-- 删除确认弹窗（文档） -->
+    <a-modal
+      v-model:open="confirmDeleteDocVisible"
+      title="删除文档"
+      width="400px"
+      wrapClassName="zhixu-modal"
+      :footer="null"
+      :maskClosable="true"
+      @cancel="confirmDeleteDoc = null"
+    >
+      <div class="confirm-content">
+        <div class="confirm-icon-wrap">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </div>
+        <div>
+          <p class="text-body">确定要删除文档 <span class="confirm-warn">{{ confirmDeleteDoc?.title }}</span> 吗？</p>
+          <p class="text-caption mt-1">删除后不可恢复。</p>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <a-button @click="confirmDeleteDoc = null">取消</a-button>
+        <a-button type="primary" danger @click="onConfirmDeleteDoc">确认删除</a-button>
       </div>
     </a-modal>
 
@@ -1370,7 +1750,8 @@ onUnmounted(() => {
     <a-modal
       v-model:open="showMoveDocModal"
       title="移动文档到"
-      width="360px"
+      width="400px"
+      wrapClassName="zhixu-modal"
       :ok-button-props="{ disabled: !moveTargetCatId }"
       ok-text="移动"
       cancel-text="取消"
@@ -1399,7 +1780,7 @@ onUnmounted(() => {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: #ffffff;
+  background: var(--card);
 }
 
 /* 左侧边栏（背景与编辑区一致） */
@@ -1407,8 +1788,8 @@ onUnmounted(() => {
   width: 260px;
   flex-shrink: 0;
   min-width: 0;
-  background: #fff;
-  border-right: 1px solid #e1e4e8;
+  background: var(--card);
+  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1427,7 +1808,12 @@ onUnmounted(() => {
   gap: 6px;
   font-weight: 600;
   font-size: 13px;
-  color: #2c3e50;
+  color: var(--ink);
+}
+
+.sidebar-title-icon {
+  color: var(--primary);
+  font-size: 15px;
 }
 
 .icon-btn {
@@ -1438,15 +1824,15 @@ onUnmounted(() => {
   justify-content: center;
   border: none;
   background: transparent;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  color: #666;
+  color: var(--ink-2);
   transition: all 0.15s;
 }
 
 .icon-btn:hover:not(:disabled) {
-  background: #f0f2f5;
-  color: #007aff;
+  background: var(--muted);
+  color: var(--primary);
 }
 
 .icon-btn:disabled {
@@ -1456,9 +1842,9 @@ onUnmounted(() => {
 
 .search-box {
   margin: 0 8px 8px;
-  background: #fff;
-  border: 1px solid #e1e4e8;
-  border-radius: 4px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   padding: 4px 8px;
   display: flex;
   align-items: center;
@@ -1466,7 +1852,7 @@ onUnmounted(() => {
 }
 
 .search-icon {
-  color: #666;
+  color: var(--ink-3);
   font-size: 12px;
 }
 
@@ -1476,17 +1862,17 @@ onUnmounted(() => {
   outline: none;
   font-size: 13px;
   background: transparent;
-  color: #2c3e50;
+  color: var(--ink);
 }
 
 .search-input::placeholder {
-  color: #999;
+  color: var(--ink-3);
 }
 
 .search-clear {
   border: none;
   background: transparent;
-  color: #999;
+  color: var(--ink-3);
   cursor: pointer;
   font-size: 16px;
   padding: 0;
@@ -1506,7 +1892,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 4px;
-  color: #3a3f45;
+  color: var(--ink);
   transition: background 0.12s;
   white-space: nowrap;
   overflow: hidden;
@@ -1518,12 +1904,12 @@ onUnmounted(() => {
 }
 
 .tree-item:hover {
-  background: #eef0f3;
+  background: var(--muted);
 }
 
 .tree-item.active {
-  background: #e6f7ff;
-  color: #007aff;
+  background: rgba(79, 109, 247, 0.10);
+  color: var(--primary);
 }
 
 /* 分类节点 */
@@ -1533,12 +1919,12 @@ onUnmounted(() => {
 
 /* 文档节点 */
 .doc-item {
-  color: #5a6068;
+  color: var(--ink-2);
   font-weight: 400;
 }
 
 .doc-item .tree-icon {
-  color: #8a9099;
+  color: var(--ink-3);
 }
 
 /* 层级缩进 - 精确控制每层缩进 */
@@ -1565,7 +1951,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   font-size: 8px;
-  color: #999;
+  color: var(--ink-3);
   transition: transform 0.15s;
   flex-shrink: 0;
 }
@@ -1581,11 +1967,11 @@ onUnmounted(() => {
 .tree-icon {
   font-size: 12px;
   flex-shrink: 0;
-  color: #6a7078;
+  color: var(--ink-3);
 }
 
 .cat-item .tree-icon {
-  color: #5a8ec4;
+  color: var(--primary);
 }
 
 .tree-label {
@@ -1598,9 +1984,9 @@ onUnmounted(() => {
 /* 文档数量标记 */
 .tree-count {
   font-size: 10px;
-  color: #999;
-  background: #e8eaed;
-  border-radius: 8px;
+  color: var(--ink-3);
+  background: var(--muted);
+  border-radius: var(--radius-full);
   padding: 0 5px;
   line-height: 16px;
   flex-shrink: 0;
@@ -1609,8 +1995,8 @@ onUnmounted(() => {
 }
 
 .tree-item.active .tree-count {
-  background: #b3d9ff;
-  color: #007aff;
+  background: rgba(79, 109, 247, 0.15);
+  color: var(--primary);
 }
 
 /* 搜索结果 */
@@ -1620,7 +2006,7 @@ onUnmounted(() => {
 
 .search-count {
   font-size: 11px;
-  color: #999;
+  color: var(--ink-3);
   margin-bottom: 4px;
   padding: 0 4px;
 }
@@ -1630,23 +2016,23 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   padding: 4px 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   margin-bottom: 1px;
   transition: background 0.12s;
 }
 
 .search-item:hover {
-  background: #eef0f3;
+  background: var(--muted);
 }
 
 .search-item.active {
-  background: #e6f7ff;
+  background: rgba(79, 109, 247, 0.10);
 }
 
 .search-item-icon {
   font-size: 12px;
-  color: #8a9099;
+  color: var(--ink-3);
 }
 
 .search-item-info {
@@ -1656,7 +2042,7 @@ onUnmounted(() => {
 
 .search-item-title {
   font-size: 12.5px;
-  color: #3a3f45;
+  color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1665,14 +2051,14 @@ onUnmounted(() => {
 .search-empty {
   padding: 16px 12px;
   text-align: center;
-  color: #999;
+  color: var(--ink-3);
   font-size: 12px;
 }
 
 /* 侧边栏底部 */
 .sidebar-footer {
   padding: 8px;
-  border-top: 1px solid #e1e4e8;
+  border-top: 1px solid var(--border);
   display: flex;
   gap: 6px;
 }
@@ -1681,18 +2067,18 @@ onUnmounted(() => {
   flex: 1;
   text-align: center;
   padding: 4px;
-  border: 1px solid #e1e4e8;
-  border-radius: 4px;
-  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
   cursor: pointer;
   font-size: 11px;
-  color: #5a6068;
+  color: var(--ink-2);
   transition: all 0.15s;
 }
 
 .footer-btn:hover {
-  border-color: #007aff;
-  color: #007aff;
+  border-color: var(--primary);
+  color: var(--primary);
 }
 
 /* 右侧工作区 */
@@ -1709,11 +2095,11 @@ onUnmounted(() => {
 /* Tab 栏 */
 .tabs-bar {
   height: 38px;
-  border-bottom: 1px solid #e1e4e8;
+  border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   padding: 0 10px;
-  background: #fcfcfc;
+  background: var(--card);
   overflow: hidden;
   flex-shrink: 0;
   min-width: 0;
@@ -1721,7 +2107,7 @@ onUnmounted(() => {
 }
 
 .tabs-empty {
-  color: #999;
+  color: var(--ink-3);
   font-size: 13px;
   padding: 0 16px;
 }
@@ -1734,7 +2120,7 @@ onUnmounted(() => {
   gap: 6px;
   border-radius: 6px;
   cursor: pointer;
-  color: #666;
+  color: var(--ink-2);
   font-size: 13px;
   border: 1px solid transparent;
   white-space: nowrap;
@@ -1763,28 +2149,28 @@ onUnmounted(() => {
   margin-left: auto;
   height: 26px;
   padding: 0 10px;
-  border: 1px solid #e1e4e8;
-  border-radius: 6px;
-  background: #fff;
-  color: #666;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--ink-2);
   font-size: 12px;
   cursor: pointer;
   flex-shrink: 0;
 }
 .tabs-more-btn:hover {
-  color: #165dff;
-  border-color: #165dff;
+  color: var(--primary);
+  border-color: var(--primary);
 }
 
 .tab:hover {
-  background: #f0f0f0;
+  background: var(--muted);
 }
 
 .tab.active {
-  background: #fff;
-  color: #2c3e50;
-  border-color: #e1e4e8;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+  background: var(--card);
+  color: var(--ink);
+  border-color: var(--border);
+  box-shadow: var(--shadow-1);
   font-weight: 500;
 }
 
@@ -1803,7 +2189,7 @@ onUnmounted(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #007aff;
+  background: var(--primary);
 }
 
 .tab-close {
@@ -1823,7 +2209,7 @@ onUnmounted(() => {
 }
 
 .tab-close:hover {
-  background: rgba(0, 0, 0, 0.1);
+  background: var(--muted);
 }
 
 /* 编辑区域 - 基础容器 */
@@ -1833,7 +2219,7 @@ onUnmounted(() => {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: #fff;
+  background: var(--card);
   display: flex;
   flex-direction: column;
 }
@@ -1904,13 +2290,13 @@ onUnmounted(() => {
 
 /* 光标更醒目：亮蓝（块状 caret-shape 已按用户要求恢复默认细光标） */
 .editor-layout :deep(.ne-engine) {
-  caret-color: #165dff !important;
+  caret-color: var(--primary) !important;
 }
 
 /* 图片默认边框：与表格默认边框一致（1px solid #E7E9E8）。
    加在 img 本身上，边框随图片尺寸缩放自然贴合（含拖拽调整大小）。 */
 .editor-layout :deep(img.ne-image) {
-  border: 1px solid #E7E9E8;
+  border: 1px solid var(--border);
   box-sizing: border-box;
 }
 
@@ -1924,10 +2310,10 @@ onUnmounted(() => {
   position: sticky !important;
   top: 0 !important;
   z-index: 100 !important;
-  background: #fff !important;
+  background: var(--card) !important;
   height: 42px !important;
   min-height: 42px !important;
-  border-bottom: 1px solid #e1e4e8 !important;
+  border-bottom: 1px solid var(--border) !important;
 }
 
 /* 工具栏内部容器同步压缩（按钮 26-32px，原 50px 为容器 padding 撑起） */
@@ -1948,8 +2334,8 @@ onUnmounted(() => {
   width: 220px;
   display: flex;
   flex-direction: column;
-  background: #fff;
-  border-left: 1px solid #eef0f2;
+  background: var(--card);
+  border-left: 1px solid var(--border);
 }
 
 .outline-header {
@@ -1959,8 +2345,8 @@ onUnmounted(() => {
   padding: 0 16px;
   font-size: 13px;
   font-weight: 600;
-  color: #1f2329;
-  border-bottom: 1px solid #eef0f2;
+  color: var(--ink);
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 
@@ -1980,7 +2366,7 @@ onUnmounted(() => {
 .outline-item {
   padding: 2px 12px 2px 20px;
   font-size: 12px;
-  color: #4e5969;
+  color: var(--ink-2);
   cursor: pointer;
   transition: background 0.12s;
   white-space: nowrap;
@@ -2003,30 +2389,24 @@ onUnmounted(() => {
 }
 
 .outline-item:hover {
-  background: #f2f3f5;
-  color: #165dff;
+  background: var(--muted);
+  color: var(--primary);
 }
 
 .outline-item:hover::before {
-  background: #165dff;
+  background: var(--primary);
 }
 
-.outline-item.level-1 { font-size: 13px; font-weight: 600; }
+.outline-item.level-1 { font-size: 13px; font-weight: 600; color: var(--ink); }
 .outline-item.level-2 { padding-left: 32px; }
 .outline-item.level-2::before { left: 12px; }
-.outline-item.level-3 { padding-left: 44px; font-size: 11px; color: #86909c; }
+.outline-item.level-3 { padding-left: 44px; font-size: 12px; color: var(--ink-2); }
 .outline-item.level-3::before { left: 24px; }
-.outline-item.level-4,
-.outline-item.level-5,
-.outline-item.level-6 { padding-left: 56px; font-size: 11px; color: #86909c; }
-.outline-item.level-4::before,
-.outline-item.level-5::before,
-.outline-item.level-6::before { left: 36px; }
 
 .outline-empty {
   padding: 16px;
   font-size: 12px;
-  color: #c9cdd4;
+  color: var(--ink-3);
   text-align: center;
 }
 
@@ -2035,7 +2415,7 @@ onUnmounted(() => {
   flex-shrink: 0;
   min-width: 0;
   width: 100%;
-  border-bottom: 1px solid #eef0f2;
+  border-bottom: 1px solid var(--border);
 }
 
 .doc-title {
@@ -2046,7 +2426,7 @@ onUnmounted(() => {
   border: none;
   outline: none;
   background: transparent;
-  color: #1f2329;
+  color: var(--ink);
   padding: 0 0 10px;
   line-height: 1.3;
   margin-bottom: 0;
@@ -2054,7 +2434,7 @@ onUnmounted(() => {
 }
 
 .doc-title::placeholder {
-  color: #c2c6cc;
+  color: var(--ink-3);
   font-weight: 600;
 }
 
@@ -2086,17 +2466,17 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   gap: 12px;
-  background: #fff;
+  background: var(--card);
   z-index: 10;
-  color: #666;
+  color: var(--ink-2);
   font-size: 13px;
 }
 
 .loading-spinner {
   width: 32px;
   height: 32px;
-  border: 3px solid #f0f0f0;
-  border-top-color: #007aff;
+  border: 3px solid var(--muted);
+  border-top-color: var(--primary);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -2118,67 +2498,69 @@ onUnmounted(() => {
 .empty-title {
   font-size: 28px;
   font-weight: 700;
-  color: #2c3e50;
+  color: var(--ink);
   margin-bottom: 8px;
 }
 
 .empty-desc {
   font-size: 14px;
-  color: #666;
+  color: var(--ink-2);
   margin-bottom: 24px;
 }
 
 .empty-icon {
-  font-size: 64px;
+  font-size: 52px;
+  color: var(--ink-3);
   margin-bottom: 16px;
 }
 
 .empty-text {
   font-size: 14px;
-  color: #666;
+  color: var(--ink-2);
 }
 
-/* 右键菜单 */
+/* 右键菜单（PRD 交互原型：白底 + 1px 边框 + 圆角 md + shadow-2） */
 .context-menu {
   position: fixed;
-  background: #fff;
-  border: 1px solid #d9dce1;
-  border-radius: 6px;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.12);
-  padding: 4px;
-  min-width: 150px;
   z-index: 10000;
+  min-width: 160px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-2);
+  padding: 6px;
   user-select: none;
 }
 
 .menu-item {
-  padding: 5px 10px;
+  padding: 7px 10px;
   cursor: pointer;
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
-  color: #3a3f45;
-  transition: background 0.12s;
-  border-radius: 4px;
+  font-size: 13px;
+  color: var(--ink-2);
+  transition: background 140ms ease, color 140ms ease;
+  border-radius: var(--radius-sm);
 }
 
 .menu-item:hover {
-  background: #eef0f3;
+  background: var(--muted);
+  color: var(--ink);
 }
 
 .menu-item.danger {
-  color: #e74c3c;
+  color: var(--state-error);
 }
 
 .menu-item.danger:hover {
-  background: #fdecea;
+  background: rgba(220, 38, 38, 0.08);
 }
 
 .menu-divider {
   height: 1px;
-  background: #e8eaed;
-  margin: 3px 6px;
+  background: var(--border);
+  margin: 4px 6px;
 }
 
 /* 工具类 */
@@ -2204,12 +2586,12 @@ onUnmounted(() => {
 }
 
 .tree-container::-webkit-scrollbar-thumb {
-  background: #dcdcdc;
+  background: var(--color-neutral-300);
   border-radius: 3px;
 }
 
 .tree-container::-webkit-scrollbar-thumb:hover {
-  background: #c0c0c0;
+  background: var(--color-neutral-400);
 }
 
 </style>

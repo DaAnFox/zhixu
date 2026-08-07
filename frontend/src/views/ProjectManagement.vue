@@ -708,7 +708,7 @@ onUnmounted(() => {
   </Teleport>
 
   <!-- ═══ 项目管理弹窗（PRD） ═══ -->
-  <a-modal v-model:open="showProjectManager" title="项目管理" width="560px"
+  <a-modal v-model:open="showProjectManager" title="项目管理" width="560px" wrapClassName="zhixu-modal"
            :footer="null" :maskClosable="true" @cancel="showProjectManager = false">
     <div class="pm-add-row">
       <input v-model="pmNewName" placeholder="输入项目名称，按回车新建" @keyup.enter="onCreateProject" />
@@ -762,8 +762,9 @@ onUnmounted(() => {
   </a-modal>
 
   <!-- ═══ 删除确认（任务） ═══ -->
-  <a-modal v-model:open="confirmDeleteTaskVisible" title="删除任务" width="400px" :footer="null" :maskClosable="true">
-    <div class="flex items-start gap-3">
+  <a-modal v-model:open="confirmDeleteTaskVisible" title="删除任务" width="400px"
+           wrapClassName="zhixu-modal" :footer="null" :maskClosable="true">
+    <div class="confirm-content">
       <div class="confirm-icon-wrap">
         <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/></svg>
       </div>
@@ -772,30 +773,25 @@ onUnmounted(() => {
         <p class="text-caption mt-1" style="color: var(--state-error);">删除后不可恢复。</p>
       </div>
     </div>
-    <div class="flex justify-end gap-2 mt-4">
+    <div class="modal-actions">
       <a-button @click="confirmDeleteTask = null">取消</a-button>
       <a-button type="primary" danger @click="onDeleteTask">确认删除</a-button>
     </div>
   </a-modal>
 
-  <!-- ═══ 删除确认（项目，带任务列表预览） ═══ -->
-  <a-modal v-model:open="confirmDeleteProjectVisible" title="删除项目" width="420px" :footer="null" :maskClosable="true">
-    <div class="flex items-start gap-3">
+  <!-- ═══ 删除确认（项目，仅显示任务数量） ═══ -->
+  <a-modal v-model:open="confirmDeleteProjectVisible" title="删除项目" width="400px"
+           wrapClassName="zhixu-modal" :footer="null" :maskClosable="true">
+    <div class="confirm-content">
       <div class="confirm-icon-wrap">
         <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/></svg>
       </div>
       <div>
         <p class="text-body">确定要删除项目 <span class="confirm-warn">{{ confirmDeleteProject?.name }}</span> 吗？</p>
-        <p class="text-caption mt-1" style="color: var(--state-error);">
-          该项目下共有 <span class="confirm-warn">{{ deleteProjectTasks.length }}</span> 个任务，删除后任务将一并清除且不可恢复：
-        </p>
-        <ul class="confirm-task-list">
-          <li v-for="t in deleteProjectTasks.slice(0, 5)" :key="t.id">{{ t.name }}</li>
-          <li v-if="deleteProjectTasks.length > 5">...及其他 {{ deleteProjectTasks.length - 5 }} 个任务</li>
-        </ul>
+        <p class="text-caption mt-1">该项目下共有 <span class="confirm-warn">{{ deleteProjectTasks.length }}</span> 个任务，删除后任务将一并清除且不可恢复。</p>
       </div>
     </div>
-    <div class="flex justify-end gap-2 mt-4">
+    <div class="modal-actions">
       <a-button @click="confirmDeleteProject = null">取消</a-button>
       <a-button type="primary" danger @click="onDeleteProject">确认删除</a-button>
     </div>
@@ -803,12 +799,15 @@ onUnmounted(() => {
 
   <!-- ═══ 重命名项目弹窗（PRD） ═══ -->
   <a-modal v-model:open="renameVisible" title="重命名项目" width="400px"
-           :footer="null" :maskClosable="true" @cancel="renameTarget = null">
-    <label class="rename-label">项目名称</label>
-    <input ref="renameInputRef" v-model="renameName" class="rename-input"
-           placeholder="输入新项目名称" maxlength="50"
-           @keyup.enter="onRenameProject" @keyup.esc="renameTarget = null" />
-    <div class="flex justify-end gap-2 mt-4">
+           wrapClassName="zhixu-modal" :footer="null" :maskClosable="true"
+           @cancel="renameTarget = null">
+    <div class="rename-field">
+      <label class="rename-label">项目名称</label>
+      <input ref="renameInputRef" v-model="renameName" class="rename-input"
+             placeholder="输入新项目名称" maxlength="50"
+             @keyup.enter="onRenameProject" @keyup.esc="renameTarget = null" />
+    </div>
+    <div class="modal-actions">
       <a-button @click="renameTarget = null">取消</a-button>
       <a-button type="primary" @click="onRenameProject">确认</a-button>
     </div>
@@ -816,8 +815,9 @@ onUnmounted(() => {
 
   <!-- ═══ 关闭项目确认弹窗（PRD：数据保留，移入已关闭） ═══ -->
   <a-modal v-model:open="confirmCloseVisible" title="关闭项目" width="400px"
-           :footer="null" :maskClosable="true" @cancel="confirmCloseProject = null">
-    <div class="flex items-start gap-3">
+           wrapClassName="zhixu-modal" :footer="null" :maskClosable="true"
+           @cancel="confirmCloseProject = null">
+    <div class="confirm-content">
       <div class="confirm-icon-wrap">
         <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
       </div>
@@ -826,7 +826,7 @@ onUnmounted(() => {
         <p class="text-caption mt-1">关闭后该项目将移入「已关闭」，侧边栏不再显示，但任务数据仍会保留。</p>
       </div>
     </div>
-    <div class="flex justify-end gap-2 mt-4">
+    <div class="modal-actions">
       <a-button @click="confirmCloseProject = null">取消</a-button>
       <a-button type="primary" @click="onConfirmCloseProject">确认关闭</a-button>
     </div>
@@ -1517,34 +1517,7 @@ onUnmounted(() => {
 .date-picker-footer button:hover { background: rgba(79, 109, 247, 0.08); }
 
 /* ═══ 重命名项目弹窗 ═══ */
-.rename-label {
-  display: block;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-2);
-  margin-bottom: 6px;
-}
-.rename-input {
-  width: 100%;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 8px 10px;
-  font-size: 13px;
-  color: var(--ink);
-  background: var(--card);
-  outline: none;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
-}
-.rename-input:focus {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(79, 109, 247, 0.12);
-}
-
-/* ═══ 确认弹窗红色强调 ═══ */
-.confirm-warn {
-  color: var(--state-error);
-  font-weight: 600;
-}
+.rename-field { margin-bottom: 20px; }
 
 /* ═══ 项目管理弹窗 ═══ */
 .pm-add-row { display: flex; gap: 8px; margin-bottom: 16px; }
@@ -1626,24 +1599,4 @@ onUnmounted(() => {
 .btn-sm { padding: 6px 10px; font-size: 12px; }
 
 /* ═══ 删除确认 ═══ */
-.confirm-icon-wrap {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: rgba(220, 38, 38, 0.10);
-  color: var(--state-error);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.confirm-task-list {
-  margin: 8px 0 0;
-  padding-left: 18px;
-  font-size: 13px;
-  color: var(--ink-2);
-  max-height: 120px;
-  overflow-y: auto;
-}
-.confirm-task-list li { margin-bottom: 2px; }
 </style>

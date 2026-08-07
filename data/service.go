@@ -390,10 +390,18 @@ func IsDiaryContentEmpty(content string) bool {
 }
 
 func UpdateDiary(id string, updates map[string]interface{}) error {
-	// 规则：如果 content 更新为空（用户清空了编辑器），直接删除该日记
+	// 规则：如果 content 更新为空（用户清空了编辑器），历史日记直接删除；
+	// 今天的日记保留空记录（今天的空日志需要显示在日期树/标签树上）。
 	if content, ok := updates["content"].(string); ok {
 		if IsDiaryContentEmpty(content) {
-			return DeleteDiary(id)
+			var date string
+			err := db.QueryRow("SELECT date FROM diaries WHERE id = ?", id).Scan(&date)
+			if err != nil {
+				return fmt.Errorf("query diary date: %w", err)
+			}
+			if date != time.Now().Format("2006-01-02") {
+				return DeleteDiary(id)
+			}
 		}
 	}
 

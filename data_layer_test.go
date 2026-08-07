@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 	"testing"
+	"time"
 	"zhixu/data"
 )
 
@@ -260,6 +261,28 @@ func TestDataLayer(t *testing.T) {
 		}
 		if got, _ := data.FindDiary(nb[0].ID, "2026-01-01"); got != nil {
 			t.Errorf("空内容日记应被删除，但仍存在: %+v", got)
+		}
+	})
+
+	t.Run("UpdateDiary_今天清空内容保留日记", func(t *testing.T) {
+		nb, _ := data.ListNotebooks()
+		today := time.Now().Format("2006-01-02")
+		d, err := data.CreateDiary(nb[0].ID, today, "今天标题")
+		if err != nil {
+			t.Fatalf("create diary: %v", err)
+		}
+		// 先填内容，再清空 → 今天应保留（今天的空日志要显示在树上）
+		if err := data.UpdateDiary(d.ID, map[string]interface{}{"content": "<p>有内容</p>"}); err != nil {
+			t.Fatalf("update with content: %v", err)
+		}
+		if err := data.UpdateDiary(d.ID, map[string]interface{}{"content": "<p></p>"}); err != nil {
+			t.Fatalf("update empty content: %v", err)
+		}
+		if got, _ := data.FindDiary(nb[0].ID, today); got == nil {
+			t.Error("今天的空日记应保留，但已被删除")
+		}
+		if d2, _ := data.FindDiary(nb[0].ID, today); d2 != nil {
+			data.DeleteDiary(d2.ID)
 		}
 	})
 

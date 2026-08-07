@@ -187,7 +187,66 @@ export function setEngineShortcuts(list: EngineShortcut[]) {
   engineShortcuts = list
 }
 
-/** 键位标准化：cmd→ctrl、opt→alt、字母小写；返回 win 键位数组 */
+/**
+ * 引擎快捷键 name → execCommand 参数映射。
+ *
+ * 引擎的 execCommand 命令名与快捷键 name 不完全一致：
+ * - bold/italic/underline/strikethrough/code 等：name 即命令名，直接调用
+ * - h1~h6/paragraph：引擎命令是 "style"，参数是 "h1"~"h6"/"p"
+ * - alignmentLeft 等：引擎命令是 "alignment"，参数是 "left" 等
+ * - 其他无映射的：回退为直接用 name 作为命令名
+ *
+ * 参考 yuque-editor-core/dist/editor.mjs 中 YuqueEditorRef 的封装：
+ *   setParagraphStyle(style) → exec("style", style)
+ *   setAlignment(value)      → exec("alignment", value)
+ *   setBold(value)           → exec("bold", value)
+ */
+const ENGINE_CMD_MAP: Record<string, { cmd: string; args?: any[] }> = {
+  // 段落样式：name → execCommand("style", style)
+  paragraph:      { cmd: 'style', args: ['p'] },
+  h1:             { cmd: 'style', args: ['h1'] },
+  h2:             { cmd: 'style', args: ['h2'] },
+  h3:             { cmd: 'style', args: ['h3'] },
+  h4:             { cmd: 'style', args: ['h4'] },
+  h5:             { cmd: 'style', args: ['h5'] },
+  h6:             { cmd: 'style', args: ['h6'] },
+  // 对齐方式：name → execCommand("alignment", value)
+  alignmentLeft:  { cmd: 'alignment', args: ['left'] },
+  alignmentRight: { cmd: 'alignment', args: ['right'] },
+  alignmentCenter:{ cmd: 'alignment', args: ['center'] },
+  alignmentJustify:{ cmd: 'alignment', args: ['justify'] },
+  // 以下 name 即命令名，直接调用 execCommand(name)
+  bold:           { cmd: 'bold' },
+  italic:         { cmd: 'italic' },
+  underline:      { cmd: 'underline' },
+  strikethrough:  { cmd: 'strikethrough' },
+  code:           { cmd: 'code' },
+  clearFormat:    { cmd: 'clearFormat' },
+  color:          { cmd: 'color' },
+  bgColor:        { cmd: 'bgColor' },
+  fontsizeIncrease:{ cmd: 'fontsizeIncrease' },
+  fontsizeDecrease:{ cmd: 'fontsizeDecrease' },
+  indent:         { cmd: 'indent' },
+  outdent:        { cmd: 'outdent' },
+  unorderedList:  { cmd: 'unorderedList' },
+  orderedList:    { cmd: 'orderedList' },
+  taskList:       { cmd: 'taskList' },
+  quote:          { cmd: 'quote' },
+  hr:             { cmd: 'hr' },
+  undo:           { cmd: 'undo' },
+  redo:           { cmd: 'redo' },
+  save:           { cmd: 'save' },
+  selectAll:      { cmd: 'selectAll' },
+  link:           { cmd: 'link' },
+  slash:          { cmd: 'slash' },
+  sup:            { cmd: 'sup' },
+  sub:            { cmd: 'sub' },
+  lineHeightIncrease: { cmd: 'lineHeightIncrease' },
+  lineHeightDecrease: { cmd: 'lineHeightDecrease' },
+  openSearchPanel:{ cmd: 'openSearchPanel' },
+}
+
+
 export function normalizeKeys(keys: string[]): string[] {
   return keys.map(k => {
     const lower = String(k).toLowerCase()
@@ -238,6 +297,11 @@ function onKeyDown(e: KeyboardEvent) {
     }
   }
 
+  // slash 菜单打开时，不拦截引擎快捷键，让 Enter/方向键等事件正常传播到菜单组件
+  if (document.querySelector('.ne-ui-boundary-popover, .ne-slash-overlay')) {
+    return
+  }
+
   // 2. 引擎快捷键（知识模块编辑器内）：命中 → 拦截并触发引擎命令
   if (currentModule === 'knowledge' && getEngine) {
     const engine = getEngine()
@@ -249,7 +313,14 @@ function onKeyDown(e: KeyboardEvent) {
           e.preventDefault()
           e.stopPropagation()
           try {
-            engine.execCommand(s.name)
+            // 命令名映射：h1→execCommand("style","h1")，alignmentLeft→execCommand("alignment","left") 等
+            const mapped = ENGINE_CMD_MAP[s.name]
+            if (mapped) {
+              engine.execCommand(mapped.cmd, ...(mapped.args || []))
+            } else {
+              // 未在映射表中的，回退为直接用 name 作为命令名
+              engine.execCommand(s.name)
+            }
           } catch (err) {
             console.error(`execCommand(${s.name}) failed:`, err)
           }

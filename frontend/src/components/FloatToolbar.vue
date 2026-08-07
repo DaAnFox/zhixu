@@ -315,10 +315,10 @@ onUnmounted(() => {
   align-items: center;
   gap: 2px;
   padding: 4px 6px;
-  background: #fff;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 8px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-2);
   animation: ft-pop 0.12s ease-out;
 }
 
@@ -344,9 +344,9 @@ onUnmounted(() => {
   width: 28px;
   height: 28px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: #333;
+  color: var(--ink);
   font-size: 15px;
   cursor: pointer;
   transition: background 0.12s ease;
@@ -377,10 +377,10 @@ onUnmounted(() => {
   align-items: center;
   gap: 2px;
   padding: 4px;
-  background: #fff;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 8px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-2);
   white-space: nowrap;
 }
 
@@ -395,9 +395,9 @@ onUnmounted(() => {
   gap: 4px;
   padding: 4px 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: #333;
+  color: var(--ink);
   font-size: 12px;
   cursor: pointer;
 }

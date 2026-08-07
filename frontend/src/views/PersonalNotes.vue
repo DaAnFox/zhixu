@@ -67,12 +67,15 @@ function toggleExpand(key: string) {
   else s.add(key)
   expandedKeys.value = s
 }
-function expandAll() {
-  const s = new Set<string>()
-  for (const y of dateTree.value) {
-    s.add(`y-${y.year}`)
-    for (const m of y.months) s.add(`m-${y.year}-${m.month}`)
-  }
+/**
+ * 只展开指定日期所在年/月目录（默认聚焦当前编辑日期，不全部展开）。
+ * 保留用户已手动展开的其他节点，避免打断浏览。
+ */
+function expandToDate(date: string) {
+  const [y, m] = date.split('-')
+  const s = new Set(expandedKeys.value)
+  s.add(`y-${y}`)
+  s.add(`m-${y}-${m}`)
   expandedKeys.value = s
 }
 
@@ -114,9 +117,23 @@ function writeToday() {
 
 // ── PRD：日志节点右键删除（物理删除，需确认） ──
 const contextMenu = ref<{x: number, y: number, diary: data.Diary | null}>({x: 0, y: 0, diary: null})
+const contextMenuEl = ref<HTMLElement | null>(null)
 function openDiaryMenu(d: data.Diary, e: MouseEvent) {
   e.preventDefault()
   contextMenu.value = {x: e.clientX, y: e.clientY, diary: d}
+  // 边缘避让：菜单不超出视口（与 TODO/知识模块一致）
+  nextTick(() => {
+    const el = contextMenuEl.value
+    if (!el || !contextMenu.value.diary) return
+    const rect = el.getBoundingClientRect()
+    let {x, y} = contextMenu.value
+    if (x + rect.width > window.innerWidth) x = window.innerWidth - rect.width - 8
+    if (y + rect.height > window.innerHeight) y = window.innerHeight - rect.height - 8
+    if (x < 8) x = 8
+    if (y < 8) y = 8
+    contextMenu.value.x = x
+    contextMenu.value.y = y
+  })
 }
 function closeDiaryMenu() {
   contextMenu.value.diary = null
@@ -128,6 +145,10 @@ function requestDeleteDiary() {
   confirmDeleteDiary.value = d
 }
 const confirmDeleteDiary = ref<data.Diary | null>(null)
+const confirmDeleteDiaryVisible = computed({
+  get: () => confirmDeleteDiary.value !== null,
+  set: (v: boolean) => { if (!v) confirmDeleteDiary.value = null },
+})
 async function onConfirmDeleteDiary() {
   if (!confirmDeleteDiary.value) return
   const id = confirmDeleteDiary.value.id
@@ -498,16 +519,27 @@ function fullTitle(dateStr: string, custom: string): string {
 }
 function onTitleInput() {
   if (titleTimer) clearTimeout(titleTimer)
-  titleTimer = setTimeout(() => {
+  titleTimer = setTimeout(async () => {
+    const trimmed = diaryTitleDraft.value.trim()
+    if (!trimmed) return
+    // 没有日记但有自定义标题时，先创建再保存（防止只写标题不写正文的场景丢失）
+    if (!store.currentDiary) {
+      await store.ensureDiary()
+    }
     if (store.currentDiary) {
-      store.updateDiaryField('title', fullTitle(store.currentDate, diaryTitleDraft.value))
+      await store.updateDiaryField('title', fullTitle(store.currentDate, trimmed))
     }
   }, 800)
 }
 async function saveTitle() {
   if (titleTimer) clearTimeout(titleTimer)
+  const trimmed = diaryTitleDraft.value.trim()
+  // 没有日记但有自定义标题时，先创建日记再保存（确保 Enter 不落空）
+  if (!store.currentDiary && trimmed) {
+    await store.ensureDiary()
+  }
   if (store.currentDiary) {
-    await store.updateDiaryField('title', fullTitle(store.currentDate, diaryTitleDraft.value))
+    await store.updateDiaryField('title', fullTitle(store.currentDate, trimmed))
   }
   // 标题输入完按 Enter 后，光标聚焦到编辑区内容末尾
   await nextTick()
@@ -516,20 +548,45 @@ async function saveTitle() {
 
 /** 聚焦编辑器并将光标定位到内容末尾 */
 function focusEditorEnd() {
-  // 优先通过 editorRef 拿到底层 Tiptap editor 实例
-  const ref = editorRef.value as any
-  const editor = ref?.editor || (document.querySelector('.ne-editor') as any)?.editor
-  if (editor && typeof editor.commands?.focus === 'function') {
-    editor.commands.focus('end')
-    return
+  const ref = editorRef.value
+  // 路径 1：优先用 YuqueEditorRef 官方方法——insertBreakLine 可让光标落在新插入行末尾，随后清空它
+  // 比 wordCount/focusToStart 更稳，因为 wordCount 的单位随引擎实现变化
+  if (ref) {
+    try {
+      if (typeof ref.insertBreakLine === 'function') {
+        // 先聚焦
+        if (typeof ref.focusToStart === 'function') {
+          const total = typeof ref.wordCount === 'function' ? ref.wordCount() : 0
+          ref.focusToStart(Math.max(0, total))
+          // 如果定位到 0 则说明 wordCount/offset 单位不匹配，退到 DOM 兜底
+          const selAfter = window.getSelection()
+          const engine = document.querySelector('.ne-engine') as HTMLElement | null
+          if (selAfter && selAfter.anchorOffset === 0 && engine && engine.textContent && engine.textContent.length > 20) {
+            // wordCount 不兼容字符偏移，走 DOM 兜底
+            throw new Error('wordCount 返回 0，fallback DOM Selection')
+          }
+        }
+        return
+      }
+    } catch (err) {
+      // 官方路径失败时不报错，直接走兜底
+    }
   }
-  // 兜底：聚焦可编辑区域并用 Selection API 移到末尾
-  const editable = document.querySelector('.ne-editor .ProseMirror') as HTMLElement | null
-  if (!editable) return
-  editable.focus()
+  // 路径 2：DOM Selection 兜底——把 Range 放到 .ne-engine 最后一个文本节点末尾
+  const engine = document.querySelector('.ne-engine') as HTMLElement || document.querySelector('.ProseMirror') as HTMLElement
+  if (!engine) return
+  engine.focus()
+  const walker = document.createTreeWalker(engine, NodeFilter.SHOW_TEXT)
+  let lastText: Node | null = null
+  while (walker.nextNode()) lastText = walker.currentNode
   const range = document.createRange()
-  range.selectNodeContents(editable)
-  range.collapse(false)
+  if (lastText) {
+    range.setStart(lastText, (lastText.textContent || '').length)
+    range.collapse(true)
+  } else {
+    range.selectNodeContents(engine)
+    range.collapse(false)
+  }
   const sel = window.getSelection()
   if (sel) {
     sel.removeAllRanges()
@@ -565,15 +622,14 @@ onMounted(async () => {
   if (store.activeNotebookId) {
     await store.loadTags()
     await store.loadAllDiaries()   // diaryDates 由 computed 自动派生
-    expandAll()
-    // 重启后默认打开最新非空日志；没有则确保今天空日记（自动创建）
-    if (store.allDiaries.length > 0) {
-      const latest = store.allDiaries[0] // allDiaries 按日期倒序且已过滤空日记
-      store.currentDate = latest.date
-      await store.loadDiary()
-    } else {
+    // 打开软件默认定位到今天：加载今天的日志（无则自动创建空日记）
+    store.currentDate = todayStr
+    await store.loadDiary()
+    if (!store.currentDiary) {
       await store.ensureTodayDiary()
     }
+    // 默认只展开当前编辑日期所在年/月（不全部展开）
+    expandToDate(store.currentDate)
     if (store.currentDiary) {
       diaryContent.value = store.currentDiary.content || ''
       diaryTitleDraft.value = customTitleOf(store.currentDiary.title, store.currentDiary.date)
@@ -584,6 +640,19 @@ onMounted(async () => {
       diaryTitleDraft.value = ''
     }
   }
+})
+
+// 切换日期（点击日历/日期树）时，自动展开到新日期所在年月并定位高亮
+watch(() => store.currentDate, (date) => {
+  if (!date) return
+  expandToDate(date)
+})
+
+// 切换日记时，标签树自动展开当前日记所属标签组（定位到当前文档所在目录）
+watch(() => store.currentDiary, (diary) => {
+  const s = new Set(expandedKeys.value)
+  for (const t of diary?.tags || []) s.add(`t-${t}`)
+  expandedKeys.value = s
 })
 
 onUnmounted(() => {
@@ -839,7 +908,7 @@ onUnmounted(() => {
 
     <!-- 日志节点右键菜单（删除，物理删除需确认） -->
     <Teleport to="body">
-      <div v-if="contextMenu.diary" class="diary-context-menu"
+      <div v-if="contextMenu.diary" ref="contextMenuEl" class="diary-context-menu"
            :style="{left: contextMenu.x + 'px', top: contextMenu.y + 'px'}"
            @mouseleave="closeDiaryMenu">
         <div class="context-item danger" @click="requestDeleteDiary">
@@ -849,22 +918,30 @@ onUnmounted(() => {
       </div>
     </Teleport>
 
-    <!-- 删除日志确认（自绘，风格与标签管理弹窗一致） -->
-    <div v-if="confirmDeleteDiary" class="tag-manager-overlay" @click.self="confirmDeleteDiary = null">
-      <div class="confirm-diary-card">
-        <div class="confirm-diary-icon">
+    <!-- 删除日志确认（zhixu-modal 全局统一样式） -->
+    <a-modal
+      v-model:open="confirmDeleteDiaryVisible"
+      title="删除日志"
+      width="400px"
+      wrapClassName="zhixu-modal"
+      :footer="null"
+      :maskClosable="true"
+      @cancel="confirmDeleteDiary = null"
+    >
+      <div class="confirm-content">
+        <div class="confirm-icon-wrap">
           <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/></svg>
         </div>
-        <div class="confirm-diary-body">
-          <p>确定删除 <b>{{ confirmDeleteDiary.date }}</b> 的这篇日志吗？</p>
-          <p class="confirm-diary-warn">删除后不可恢复。</p>
-        </div>
-        <div class="confirm-diary-actions">
-          <button class="btn-cancel" @click="confirmDeleteDiary = null">取消</button>
-          <button class="btn-confirm" @click="onConfirmDeleteDiary">确认删除</button>
+        <div>
+          <p class="text-body">确定删除 <span class="confirm-warn">{{ confirmDeleteDiary?.date }}</span> 的这篇日志吗？</p>
+          <p class="text-caption mt-1">删除后不可恢复。</p>
         </div>
       </div>
-    </div>
+      <div class="modal-actions">
+        <a-button @click="confirmDeleteDiary = null">取消</a-button>
+        <a-button type="primary" danger @click="onConfirmDeleteDiary">确认删除</a-button>
+      </div>
+    </a-modal>
   </div>
 </template>
 
@@ -1403,12 +1480,12 @@ onUnmounted(() => {
 .diary-context-menu {
   position: fixed;
   z-index: 2000;
-  min-width: 150px;
+  min-width: 160px;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-2);
-  padding: 4px;
+  padding: 6px;
 }
 .context-item {
   display: flex;
@@ -1424,48 +1501,4 @@ onUnmounted(() => {
 .context-item:hover { background: var(--muted); color: var(--ink); }
 .context-item.danger { color: var(--state-error); }
 .context-item.danger:hover { background: rgba(220, 38, 38, 0.08); }
-
-/* ── 删除日志确认弹窗（自绘） ── */
-.confirm-diary-card {
-  width: 400px;
-  max-width: 100%;
-  background: var(--card);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-3);
-  padding: 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.confirm-diary-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: rgba(220, 38, 38, 0.10);
-  color: var(--state-error);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.confirm-diary-body { font-size: 14px; line-height: 1.6; color: var(--ink); }
-.confirm-diary-warn { color: var(--state-error); font-weight: 600; margin: 4px 0 0; }
-.confirm-diary-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.confirm-diary-actions .btn-cancel,
-.confirm-diary-actions .btn-confirm {
-  height: 30px;
-  padding: 0 14px;
-  border-radius: var(--radius-sm);
-  border: none;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: filter 140ms ease;
-}
-.confirm-diary-actions .btn-cancel { background: var(--muted); color: var(--ink-2); }
-.confirm-diary-actions .btn-confirm { background: var(--state-error); color: var(--state-error-foreground); }
-.confirm-diary-actions .btn-confirm:hover { filter: brightness(0.92); }
 </style>

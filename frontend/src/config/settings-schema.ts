@@ -29,6 +29,8 @@ export interface SettingItem {
   selectOptions?: { value: string; label: string }[]
   /** boolean 类型的默认值 */
   booleanDefault?: boolean
+  /** select 类型的默认值（未配置时回退该项） */
+  defaultValue?: string
 }
 
 export interface SettingSection {
@@ -144,6 +146,7 @@ export const settingsTree: { id: string; label: string; children: SettingsTreeNo
     children: [
       { id: 'diary.slash', label: 'slash 快捷插入组件', module: 'diary', sectionKey: 'slashHidden' },
       { id: 'diary.toolbar', label: '编辑器工具栏', module: 'diary', sectionKey: 'toolbarHidden' },
+      { id: 'diary.editor', label: '编辑器', module: 'diary', items: ['darkMode', 'fontSizeScheme', 'fullscreen', 'floatToolbar'] },
       { id: 'diary.shortcut', label: '快捷键', module: 'diary', shortcut: true },
     ],
   },
@@ -154,7 +157,7 @@ export const settingsTree: { id: string; label: string; children: SettingsTreeNo
       { id: 'knowledge.slash', label: 'slash 快捷插入组件', module: 'knowledge', sectionKey: 'slashHidden' },
       { id: 'knowledge.toolbar', label: '编辑器工具栏', module: 'knowledge', sectionKey: 'toolbarHidden' },
       { id: 'knowledge.typography', label: '排版风格', module: 'knowledge', sectionKey: 'typography' },
-      { id: 'knowledge.editor', label: '编辑器', module: 'knowledge', items: ['darkMode', 'defaultFontSize', 'fullscreen', 'floatToolbar'] },
+      { id: 'knowledge.editor', label: '编辑器', module: 'knowledge', items: ['darkMode', 'fontSizeScheme', 'fullscreen', 'floatToolbar'] },
       { id: 'knowledge.shortcut', label: '快捷键', module: 'knowledge', shortcut: true },
     ],
   },
@@ -258,6 +261,37 @@ export const toolbarOptions: ToolbarOption[] = [
   { name: 'searchreplace', label: '查找替换', group: '工具', cssSelector: '.ne-ui-toolbar-search' },
 ]
 
+/** 四档字号方案：正文与标题联动（小/标准/大/特大） */
+export const FONT_SCHEMES: Record<string, {body: number, h1: number, h2: number, h3: number}> = {
+  small:    {body: 12, h1: 24, h2: 20, h3: 18},
+  standard: {body: 15, h1: 28, h2: 24, h3: 20},
+  large:    {body: 16, h1: 32, h2: 28, h3: 24},
+  xlarge:   {body: 19, h1: 36, h2: 32, h3: 28},
+}
+
+/** 编辑器字号方案设置项（知识/日志共用） */
+export const fontSizeSchemeItem: SettingItem = {
+  key: 'fontSizeScheme',
+  label: '字号方案',
+  description: '整体字号方案：同时调整正文与标题字号',
+  type: 'select' as const,
+  defaultValue: 'standard',
+  selectOptions: [
+    { value: 'small', label: '小（正文12px）' },
+    { value: 'standard', label: '标准（正文15px）' },
+    { value: 'large', label: '大（正文16px）' },
+    { value: 'xlarge', label: '特大（正文19px）' },
+  ],
+}
+
+/** 编辑器引擎级设置项（知识/日志共用） */
+export const editorEngineItems: SettingItem[] = [
+  { key: 'darkMode', label: '暗黑模式', description: '编辑器使用深色主题', type: 'boolean', booleanDefault: false },
+  fontSizeSchemeItem,
+  { key: 'fullscreen', label: '全屏模式', description: '启用编辑器全屏按钮', type: 'boolean', booleanDefault: false },
+  { key: 'floatToolbar', label: '选中文字浮动工具栏', description: '选中文字后显示浮动格式工具条（加粗/颜色/高亮等），类似幕布', type: 'boolean', booleanDefault: true },
+]
+
 /** 设置页区块定义：后续新增模块（日志/TODO）设置时在此追加 */
 export const settingSections: SettingSection[] = [
   {
@@ -286,6 +320,7 @@ export const settingSections: SettingSection[] = [
         description: '控制日志模块编辑器顶部工具栏显示哪些按钮',
         options: toolbarOptions,
       },
+      ...editorEngineItems,
     ],
   },
   {
@@ -324,17 +359,8 @@ export const settingSections: SettingSection[] = [
           { value: 'relax', label: '宽松' },
         ],
       },
-      // 引擎级功能配置
-      { key: 'darkMode', label: '暗黑模式', description: '编辑器使用深色主题', type: 'boolean', booleanDefault: false },
-      {
-        key: 'defaultFontSize',
-        label: '默认字号',
-        description: '编辑器正文默认字号',
-        type: 'select',
-        selectOptions: [12, 13, 14, 15, 16, 19, 22, 24, 29, 32, 40].map(v => ({ value: String(v), label: `${v}px` })),
-      },
-      { key: 'fullscreen', label: '全屏模式', description: '启用编辑器全屏按钮', type: 'boolean', booleanDefault: false },
-      { key: 'floatToolbar', label: '选中文字浮动工具栏', description: '选中文字后显示浮动格式工具条（加粗/颜色/高亮等），类似幕布', type: 'boolean', booleanDefault: true },
+      // 引擎级功能配置（字号方案/暗黑模式/全屏/浮动工具栏）
+      ...editorEngineItems,
     ],
   },
 ]

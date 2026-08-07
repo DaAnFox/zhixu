@@ -61,7 +61,6 @@ function displayKeys(keys: string[]): string {
     if (lower === 'ctrl') return 'Ctrl'
     if (lower === 'alt') return 'Alt'
     if (lower === 'shift') return 'Shift'
-    // 数字键直接显示；三位键码映射为符号
     if (/^\d+$/.test(lower)) {
       const code = Number(lower)
       return code <= 9 ? lower : (keyCodeMap[code] || String.fromCharCode(code))
@@ -91,7 +90,6 @@ function onRecordKeydown(e: KeyboardEvent) {
     return
   }
   if (key === 'backspace' || key === 'delete') {
-    // 清除自定义键位（恢复默认）
     settings.setShortcut(recordingId.value, [])
     stopRecord()
     return
@@ -172,123 +170,144 @@ function defaultKeysOf(id: string): string[] {
 
 <template>
   <div class="shortcut-section">
-    <div class="flex items-center gap-3 mb-3">
-      <p class="text-body font-medium mb-0">快捷键</p>
+    <div class="flex items-center justify-between mb-4">
+      <p class="text-caption mb-0" style="color: var(--ink-2);">自定义快捷键配置</p>
       <a-button size="small" @click="resetModule">恢复默认</a-button>
     </div>
 
-    <div class="shortcut-table">
-      <div class="shortcut-row shortcut-head">
-        <span class="col-func">功能</span>
-        <span class="col-default">默认快捷键</span>
-        <span class="col-custom">自定义快捷键</span>
-      </div>
-
-      <!-- 应用层功能（分组） -->
-      <template v-for="[group, items] in groupedFuncs" :key="group">
-        <div class="shortcut-group-title">{{ group }}</div>
-        <div v-for="f in items" :key="f.id" class="shortcut-row">
-          <span class="col-func">{{ f.label }}</span>
-          <span class="col-default shortcut-readonly">{{ displayKeys(f.defaultKeys) || '—' }}</span>
-          <span class="col-custom">
-            <button
-              class="shortcut-key"
-              :class="{ recording: recordingId === f.id }"
-              @click="startRecord(f.id, f.label)"
-            >
-              {{ recordingId === f.id ? '按下组合键…(Esc 取消, Backspace 清除)' : (settings.shortcuts[f.id]?.length ? displayKeys(settings.shortcuts[f.id]) : '未设置') }}
-            </button>
-          </span>
-        </div>
-      </template>
-
-      <!-- 引擎内置快捷键（知识模块，分组） -->
-      <template v-if="props.module === 'knowledge'">
-        <div v-if="engineShortcuts.length === 0" class="shortcut-group-title">编辑器内置</div>
-        <template v-for="[group, items] in groupedEngine" :key="'e' + group">
-          <div class="shortcut-group-title">{{ group }}</div>
-          <div v-for="s in items" :key="s.name" class="shortcut-row">
-            <span class="col-func">{{ engineShortcutLabels[s.name] || s.text || s.name }}</span>
-            <span class="col-default shortcut-readonly">{{ displayKeys(s.keys) }}</span>
-            <span class="col-custom">
+    <!-- 单表格：分组用 colspan 行，列宽全局对齐 -->
+    <table class="settings-table">
+      <thead>
+        <tr>
+          <th>功能</th>
+          <th>默认快捷键</th>
+          <th>自定义快捷键</th>
+        </tr>
+      </thead>
+      <tbody>
+        <!-- 应用层功能（分组） -->
+        <template v-for="[group, items] in groupedFuncs" :key="group">
+          <tr class="group-row">
+            <td colspan="3">{{ group }}</td>
+          </tr>
+          <tr v-for="f in items" :key="f.id">
+            <td class="cell-feature">{{ f.label }}</td>
+            <td class="cell-default"><kbd>{{ displayKeys(f.defaultKeys) || '—' }}</kbd></td>
+            <td class="cell-custom">
               <button
                 class="shortcut-key"
-                :class="{ recording: recordingId === 'engine.' + s.name }"
-                @click="startRecord('engine.' + s.name, s.text || s.name, true)"
+                :class="{ recording: recordingId === f.id, 'is-empty': !settings.draftKeysFor(f.id).length }"
+                @click="startRecord(f.id, f.label)"
               >
-                {{ recordingId === 'engine.' + s.name ? '按下组合键…' : (settings.shortcuts['engine.' + s.name]?.length ? displayKeys(settings.shortcuts['engine.' + s.name]) : '未设置') }}
+                {{ recordingId === f.id ? '按下组合键…(Esc 取消, Backspace 清除)' : (settings.draftKeysFor(f.id).length ? displayKeys(settings.draftKeysFor(f.id)) : '未设置') }}
               </button>
-            </span>
-          </div>
+            </td>
+          </tr>
         </template>
-      </template>
-    </div>
+
+        <!-- 引擎内置快捷键（知识模块，分组） -->
+        <template v-if="props.module === 'knowledge'">
+          <tr v-if="engineShortcuts.length === 0" class="group-row">
+            <td colspan="3">编辑器内置</td>
+          </tr>
+          <template v-for="[group, items] in groupedEngine" :key="'e' + group">
+            <tr class="group-row">
+              <td colspan="3">{{ group }}</td>
+            </tr>
+            <tr v-for="s in items" :key="s.name">
+              <td class="cell-feature">{{ engineShortcutLabels[s.name] || s.text || s.name }}</td>
+              <td class="cell-default"><kbd>{{ displayKeys(s.keys) }}</kbd></td>
+              <td class="cell-custom">
+                <button
+                  class="shortcut-key"
+                  :class="{ recording: recordingId === 'engine.' + s.name, 'is-empty': !settings.draftKeysFor('engine.' + s.name).length }"
+                  @click="startRecord('engine.' + s.name, s.text || s.name, true)"
+                >
+                  {{ recordingId === 'engine.' + s.name ? '按下组合键…' : (settings.draftKeysFor('engine.' + s.name).length ? displayKeys(settings.draftKeysFor('engine.' + s.name)) : '未设置') }}
+              </button>
+            </td>
+          </tr>
+          </template>
+        </template>
+      </tbody>
+    </table>
   </div>
 </template>
 
 <style scoped>
-.shortcut-table {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  overflow: hidden;
+/* 分组行（colspan）：13px/600 + 下边框 */
+.group-row td {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 10px 12px;
+  background: var(--muted);
 }
-.shortcut-row {
-  display: flex;
-  align-items: center;
-  padding: 7px 12px;
-  border-bottom: 1px solid var(--border);
+
+/* PRD settings-table */
+.settings-table {
+  width: 100%;
+  border-collapse: collapse;
   font-size: 13px;
 }
-.shortcut-row:last-child {
-  border-bottom: none;
-}
-.shortcut-head {
-  background: #faf9f7;
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-.shortcut-group-title {
-  padding: 8px 12px 4px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-tertiary);
-  background: #faf9f7;
+.settings-table th {
+  text-align: left;
+  padding: 8px 12px;
+  color: var(--ink-2);
+  font-weight: 500;
   border-bottom: 1px solid var(--border);
 }
-.col-func {
-  flex: 1;
-  min-width: 0;
+.settings-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--ink);
 }
-.col-default {
-  width: 160px;
-  flex-shrink: 0;
+.settings-table tr:last-child td {
+  border-bottom: none;
 }
-.col-custom {
-  width: 200px;
-  flex-shrink: 0;
-  text-align: right;
-}
-.shortcut-readonly {
-  color: var(--text-tertiary);
-}
-.shortcut-key {
-  min-width: 110px;
-  padding: 3px 10px;
-  border: 1px solid #d0d5da;
-  border-radius: 4px;
-  background: #f7f8fa;
-  color: #57606a;
+
+/* PRD cell-default kbd 键帽 */
+.cell-default kbd {
+  font-family: var(--font-mono);
   font-size: 12px;
-  cursor: pointer;
+  color: var(--ink-2);
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 2px 6px;
+}
+.cell-feature { white-space: nowrap; }
+.cell-custom { text-align: left; }
+
+/* PRD cell-custom 输入框样式（录制按钮复用） */
+.shortcut-key {
+  width: 160px;
+  max-width: 160px;
+  padding: 5px 10px;
+  font-size: 13px;
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
   text-align: center;
+  cursor: pointer;
   font-family: inherit;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
 }
-.shortcut-key:hover {
-  border-color: #E8832A;
-  color: #E8832A;
-}
+.shortcut-key:hover { border-color: var(--primary); }
+.shortcut-key:focus,
 .shortcut-key.recording {
-  outline: 2px solid #E8832A;
-  color: #E8832A;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(79, 109, 247, 0.12);
+}
+.shortcut-key.is-empty {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: rgba(79, 109, 247, 0.04);
+}
+.shortcut-key.is-empty:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: rgba(79, 109, 247, 0.08);
 }
 </style>

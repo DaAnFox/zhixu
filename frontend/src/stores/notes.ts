@@ -19,6 +19,15 @@ export function isEmptyDiary(d: data.Diary): boolean {
   return !(tmp.textContent || '').trim()
 }
 
+/**
+ * 判断日记是否应在日期树/标签树上显示：
+ * - 非空日记（有正文）始终显示；
+ * - 空日记只有「今天」（today 传入的系统日期）显示，其他日期的空日记不显示。
+ */
+export function shouldShowDiaryOnTree(d: data.Diary, today: string): boolean {
+  return !isEmptyDiary(d) || d.date === today
+}
+
 export const useNotesStore = defineStore('notes', () => {
   const notebooks = ref<data.Notebook[]>([])
   const activeNotebookId = ref<string | null>(null)
@@ -32,7 +41,9 @@ export const useNotesStore = defineStore('notes', () => {
   )
 
   // Calendar
-  const currentDate = ref(new Date().toISOString().slice(0, 10))
+  /** 系统当前日期（YYYY-MM-DD，与日历/树过滤的"今天"口径一致） */
+  const todayStr = new Date().toISOString().slice(0, 10)
+  const currentDate = ref(todayStr)
   const currentDiary = ref<data.Diary | null>(null)
 
   // Tags
@@ -144,8 +155,12 @@ export const useNotesStore = defineStore('notes', () => {
     const d = await CreateDiary(activeNotebookId.value, date, '')
     if (d) {
       currentDiary.value = d
-      // 不刷新 allDiaries：空日记会被过滤，刷新无意义；
-      // 待用户输入正文后由 saveDiaryContent 触发刷新，computed 自动更新 diaryDates
+      // 今天的空日志要显示在树上：若创建的是今天，补入 allDiaries（computed 自动更新 diaryDates）
+      // 历史日期的空日志不显示，无需刷新
+      if (date === todayStr && !allDiaries.value.some(x => x.id === d.id)) {
+        allDiaries.value.push(d)
+        allDiaries.value.sort((a, b) => (a.date > b.date ? -1 : 1))
+      }
     }
     return d
   }
@@ -172,12 +187,12 @@ export const useNotesStore = defineStore('notes', () => {
     return d
   }
 
-  /** 加载当前笔记本全部日记（按日期倒序，过滤空日记；diaryDates 由 computed 派生） */
+  /** 加载当前笔记本全部日记（按日期倒序；空日记仅今天保留显示，diaryDates 由 computed 派生） */
   async function loadAllDiaries() {
     if (!activeNotebookId.value) return
     const list = await ListDiariesByNotebook(activeNotebookId.value)
     allDiaries.value = (list || [])
-      .filter(d => !isEmptyDiary(d))
+      .filter(d => shouldShowDiaryOnTree(d, todayStr))
       .sort((a, b) => (a.date > b.date ? -1 : 1))
   }
 
@@ -204,15 +219,30 @@ export const useNotesStore = defineStore('notes', () => {
    */
   async function saveDiaryContent(diaryId: string, content: string) {
     await UpdateDiary(diaryId, { content })
-    // Go 侧规则：内容为空时会删除日记，前端需要同步清理
+    // Go 侧规则：内容为空时历史日记删除、今天日记保留空记录；
+    // 前端需同步清理/保留 allDiaries
     const tmp = document.createElement('div')
     tmp.innerHTML = content
     const plainText = (tmp.textContent || '').trim()
     if (!plainText) {
-      if (currentDiary.value?.id === diaryId) {
-        currentDiary.value = null
+      // 找到该日记的日期：优先 currentDiary，其次 allDiaries
+      const target = (currentDiary.value?.id === diaryId)
+        ? currentDiary.value
+        : allDiaries.value.find(d => d.id === diaryId)
+      const date = target?.date
+      if (date && date === todayStr) {
+        // 今天的空日记保留：清空 content，保留在 allDiaries
+        if (currentDiary.value?.id === diaryId) {
+          currentDiary.value = { ...currentDiary.value, content: '' }
+        }
+        const inAll = allDiaries.value.find(d => d.id === diaryId)
+        if (inAll) inAll.content = ''
+      } else {
+        if (currentDiary.value?.id === diaryId) {
+          currentDiary.value = null
+        }
+        allDiaries.value = allDiaries.value.filter(d => d.id !== diaryId)
       }
-      allDiaries.value = allDiaries.value.filter(d => d.id !== diaryId)
       // diaryDates 由 computed 自动派生，无需手动刷新
       return
     }
@@ -222,7 +252,17 @@ export const useNotesStore = defineStore('notes', () => {
     }
     const inAll = allDiaries.value.find(d => d.id === diaryId)
     if (inAll) {
+      // 已存在：只更新内容
       inAll.content = content
+    } else {
+      // 首次写入内容：空日记被过滤掉了，需要添加回来
+      // 优先用 currentDiary；若日记已切换则重新加载全量
+      if (currentDiary.value?.id === diaryId) {
+        allDiaries.value.push({ ...currentDiary.value, content })
+        allDiaries.value.sort((a, b) => (a.date > b.date ? -1 : 1))
+      } else {
+        await loadAllDiaries()
+      }
     }
   }
 

@@ -2,56 +2,85 @@
 
 /* ── Design Tokens ── */
 :root {
-  /* Brand Primary — warm terracotta amber */
-  --color-primary-50: #FFF8F1;
-  --color-primary-100: #FFECD8;
-  --color-primary-200: #FFD4AB;
-  --color-primary-300: #FFB672;
-  --color-primary-400: #FF9A3C;
-  --color-primary-500: #E8832A;
-  --color-primary-600: #CC6B1A;
-  --color-primary-700: #A85216;
-  --color-primary-800: #8B4319;
-  --color-primary-900: #733918;
+  /* Brand Primary — Indigo (知序 Design Language v1) */
+  --color-primary-50: #F0F3FE;
+  --color-primary-100: #E0E6FD;
+  --color-primary-200: #C0CDFB;
+  --color-primary-300: #9DB2F9;
+  --color-primary-400: #7B93F8;
+  --color-primary-500: #4F6DF7;
+  --color-primary-600: #3F5CE3;
+  --color-primary-700: #3349B8;
+  --color-primary-800: #2A3B93;
+  --color-primary-900: #223071;
 
-  /* Neutral warm gray */
-  --color-neutral-50: #FAF9F7;
-  --color-neutral-100: #F3F1EE;
-  --color-neutral-200: #E7E4DF;
-  --color-neutral-300: #D5D0C9;
-  --color-neutral-400: #B8B1A7;
-  --color-neutral-500: #9C948A;
-  --color-neutral-600: #7D756B;
-  --color-neutral-700: #645D55;
-  --color-neutral-800: #504A43;
-  --color-neutral-900: #3D3833;
+  /* Neutral cool gray */
+  --color-neutral-50: #F9FAFB;
+  --color-neutral-100: #F2F3F6;
+  --color-neutral-200: #E5E7EB;
+  --color-neutral-300: #D1D5DB;
+  --color-neutral-400: #B4BAC4;
+  --color-neutral-500: #9CA3AF;
+  --color-neutral-600: #5C6370;
+  --color-neutral-700: #4B525E;
+  --color-neutral-800: #343A45;
+  --color-neutral-900: #1C1E26;
 
   /* State colors */
-  --state-success: #4A9D6E;
-  --state-warning: #D4943A;
-  --state-error: #C9534A;
-  --state-info: #5B8DB8;
+  --state-success: #16A34A;
+  --state-warning: #D97706;
+  --state-error: #DC2626;
+  --state-error-foreground: #FFFFFF;
+  --state-info: #4F6DF7;
 
   /* Semantic aliases (light) */
-  --background: #FAF9F7;
-  --foreground: #3D3833;
+  --background: #F9FAFB;
+  --foreground: #1C1E26;
   --card: #FFFFFF;
-  --card-foreground: #3D3833;
+  --card-foreground: #1C1E26;
   --popover: #FFFFFF;
-  --popover-foreground: #3D3833;
-  --primary: #E8832A;
+  --popover-foreground: #1C1E26;
+  --primary: #4F6DF7;
   --primary-foreground: #FFFFFF;
-  --muted: #F3F1EE;
-  --muted-foreground: #7D756B;
-  --border: #E7E4DF;
-  --input: #E7E4DF;
-  --ring: #FFB672;
+  --muted: #F2F3F6;
+  --muted-foreground: #5C6370;
+  --border: #E5E7EB;
+  --input: #E5E7EB;
+  --ring: #4F6DF7;
+
+  /* PRD 令牌别名（与上方语义别名等价，兼容组件引用） */
+  --bg: #F9FAFB;
+  --surface: #FFFFFF;
+  --surface-2: #F2F3F6;
+  --ink: #1C1E26;
+  --ink-2: #5C6370;
+  --ink-3: #9CA3AF;
+  --line: #E5E7EB;
+  --brand: #4F6DF7;
+  --brand-ink: #FFFFFF;
+  --text-secondary: #5C6370;
+  --text-tertiary: #9CA3AF;
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
 
   /* Radius */
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 12px;
   --radius-full: 9999px;
+
+  /* Shadows (PRD 三档) */
+  --shadow-1: 0 1px 2px rgba(15,23,42,.04), 0 1px 1px rgba(15,23,42,.02);
+  --shadow-2: 0 4px 16px -4px rgba(15,23,42,.12);
+  --shadow-3: 0 16px 48px -12px rgba(15,23,42,.20);
+
+  /* Fonts */
+  --font-sans: "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", "Consolas", monospace;
 }
 
 /* ── Global base styles ── */
@@ -66,7 +95,7 @@ html {
 
 body {
   margin: 0;
-  font-family: 'Noto Sans SC', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--font-sans);
   font-size: 14px;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
@@ -86,7 +115,7 @@ body {
 .text-body { font-size: 14px; font-weight: 400; line-height: 1.6; }
 .text-caption { font-size: 12px; font-weight: 400; line-height: 1.5; color: var(--muted-foreground); }
 .text-code {
-  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.6;
 }
@@ -100,33 +129,119 @@ body {
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
-/* ── SpeedTiptapEditor 工具栏自动换行 ── */
-.speed-tiptap-editor > header,
-.speed-tiptap-editor .menu-header-wrapper {
-  flex-wrap: wrap !important;
-  overflow: visible !important;
-  height: auto !important;
-  min-height: 40px !important;
-  row-gap: 4px !important;
+/* ── 知序弹窗统一（zhixu-modal）：接管 AntD Modal 内边距,消除 content+body 双重叠加 ── */
+.zhixu-modal .ant-modal-content {
+  padding: 0;
 }
-.speed-tiptap-editor .menu-header-wrapper .ant-space {
-  flex-wrap: wrap !important;
-  row-gap: 4px !important;
+.zhixu-modal .ant-modal-header {
+  padding: 14px 20px;
+  margin-bottom: 0;
+  border-bottom: 1px solid var(--border);
 }
-.speed-tiptap-editor > header .ant-space-item {
-  flex-shrink: 0 !important;
+.zhixu-modal .ant-modal-body {
+  padding: 16px 20px 20px;
+}
+.zhixu-modal .ant-modal-footer {
+  padding: 10px 20px;
+  margin-top: 0;
+  border-top: 1px solid var(--border);
 }
 
-/* ── 隐藏 AI 相关按钮 ── */
-.speed-tiptap-editor .menu-header-wrapper [data-command="ai"],
-.speed-tiptap-editor .ai-bubble-out-container,
-.speed-tiptap-editor .ai-bubble-menu,
-.speed-tiptap-editor .bubble-menu-wrapper [data-command="ai"] {
+/* ── 统一弹窗内容组件（zhixu-modal 内部通用结构） ── */
+.confirm-content {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.confirm-content .text-body,
+.confirm-content .text-caption {
+  margin: 0;
+}
+.confirm-content .text-caption {
+  margin-top: 2px;
+}
+.confirm-icon-wrap {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: rgba(220, 38, 38, 0.10);
+  color: var(--state-error);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.confirm-warn {
+  color: var(--state-error);
+  font-weight: 600;
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+.rename-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+  margin-bottom: 6px;
+}
+.rename-input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--card);
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.rename-input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(79, 109, 247, 0.12);
+}
+
+/* ── 编辑器工具栏禁用态对比度提升（Design Language v1：禁用文字 = ink-3） ── */
+.ne-editor .ant-btn[disabled],
+.ne-editor .ant-btn[disabled]:hover,
+.ne-editor .ant-btn[disabled]:focus {
+  color: var(--ink-3) !important;
+  border-color: var(--border) !important;
+  background: transparent !important;
+  opacity: 1 !important;
+}
+.ne-editor .ant-btn[disabled] svg {
+  fill: currentColor !important;
+  stroke: currentColor !important;
+}
+
+/* ── 编辑器正文行高（1.5 倍行高） ── */
+.ne-editor .ne-engine {
+  line-height: 1.5;
+}
+
+/* ── 编辑器选区样式（PRD：淡主色底 + 深色文字，避免白字看不清） ── */
+.ne-editor ::selection,
+.ne-editor .ProseMirror ::selection,
+.ne-editor .lake-engine ::selection {
+  background: rgba(79, 109, 247, 0.15) !important;
+  color: var(--ink) !important;
+}
+
+/* ── 隐藏 AI 相关按钮（yuque-editor-core 编辑器） ── */
+.ne-editor .menu-header-wrapper [data-command="ai"],
+.ne-editor .ai-bubble-out-container,
+.ne-editor .ai-bubble-menu,
+.ne-editor .bubble-menu-wrapper [data-command="ai"] {
   display: none !important;
 }
 
 /* ── 引用样式优化 ── */
-.speed-tiptap-editor .ProseMirror blockquote {
+.ne-editor .ProseMirror blockquote,
+.ne-editor .lake-engine blockquote {
   border-left: 4px solid var(--primary) !important;
   padding-left: 16px !important;
   margin: 12px 0 !important;

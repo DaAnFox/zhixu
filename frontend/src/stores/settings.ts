@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { GetSetting, SetSetting } from '../../wailsjs/go/main/App'
 import { settingSections } from '../config/settings-schema'
 import { shortcutSections } from '../config/settings-schema'
@@ -27,11 +27,28 @@ export const useSettingsStore = defineStore('settings', () => {
   const shortcuts = ref<Record<string, string[]>>({})
   /** 引擎内置快捷键清单（知识模块加载后写入，设置页读取展示） */
   const engineShortcuts = ref<any[]>([])
+
+  // ── 暂存层（设置页修改先写 draft，点击保存后落盘生效） ──
+  const draftHidden = ref<Record<string, string[]>>({})
+  const draftValues = ref<Record<string, string>>({})
+  const draftShortcuts = ref<Record<string, string[]>>({})
   let loaded = false
 
-  /** 读取某设置项的隐藏列表（无则空数组） */
+  /** 是否存在未保存的修改 */
+  const hasDraft = computed(() =>
+    Object.keys(draftValues.value).length > 0 ||
+    Object.keys(draftHidden.value).length > 0 ||
+    Object.keys(draftShortcuts.value).length > 0
+  )
+
+  /** 读取某设置项的隐藏列表（已保存值，外部消费方） */
   function listFor(module: string, key: string): string[] {
     return hiddenLists.value[`${module}.${key}`] || []
+  }
+
+  /** 读取暂存隐藏列表（设置页展示，draft 优先） */
+  function draftListFor(module: string, key: string): string[] {
+    return draftHidden.value[`${module}.${key}`] ?? hiddenLists.value[`${module}.${key}`] ?? []
   }
 
   async function load() {
@@ -61,29 +78,24 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  /** 写入某设置项的隐藏列表并持久化 */
+  /** 写入暂存隐藏列表（保存时落盘） */
   async function setHidden(module: string, key: string, list: string[]) {
-    hiddenLists.value[`${module}.${key}`] = list
-    try {
-      await SetSetting(`${module}.${key}`, JSON.stringify(list))
-    } catch (e) {
-      console.error(`Failed to save setting ${module}.${key}:`, e)
-    }
+    draftHidden.value[`${module}.${key}`] = [...list]
   }
 
-  /** 读取单选设置值（未配置返回空） */
+  /** 读取单选设置值（已保存值，外部消费方） */
   function getValue(module: string, key: string): string {
     return values.value[`${module}.${key}`] || ''
   }
 
-  /** 写入单选设置值并持久化 */
+  /** 读取暂存单选值（设置页展示，draft 优先） */
+  function draftValue(module: string, key: string): string {
+    return draftValues.value[`${module}.${key}`] ?? values.value[`${module}.${key}`] ?? ''
+  }
+
+  /** 写入暂存单选值（保存时落盘） */
   async function setValue(module: string, key: string, value: string) {
-    values.value[`${module}.${key}`] = value
-    try {
-      await SetSetting(`${module}.${key}`, value)
-    } catch (e) {
-      console.error(`Failed to save setting ${module}.${key}:`, e)
-    }
+    draftValues.value[`${module}.${key}`] = value
   }
 
   /** 读取某功能的当前键位（未配置返回默认） */
@@ -91,27 +103,57 @@ export const useSettingsStore = defineStore('settings', () => {
     return shortcuts.value[id] ?? shortcutSections.flatMap(s => s.shortcuts).find(f => f.id === id)?.defaultKeys ?? []
   }
 
-  /** 更新某功能键位并持久化（空数组=清除键位） */
-  async function setShortcut(id: string, keys: string[]) {
-    shortcuts.value[id] = keys
-    try {
-      await SetSetting('shortcuts', JSON.stringify(shortcuts.value))
-    } catch (e) {
-      console.error('Failed to save shortcuts:', e)
-    }
+  /** 读取暂存键位（设置页展示，draft 优先） */
+  function draftKeysFor(id: string): string[] {
+    return draftShortcuts.value[id] ?? shortcuts.value[id] ?? shortcutSections.flatMap(s => s.shortcuts).find(f => f.id === id)?.defaultKeys ?? []
   }
 
-  /** 重置某模块全部快捷键为默认 */
+  /** 更新暂存键位（空数组=清除键位，保存时落盘） */
+  async function setShortcut(id: string, keys: string[]) {
+    draftShortcuts.value[id] = [...keys]
+  }
+
+  /** 重置某模块全部快捷键为默认（写入暂存，保存时生效） */
   async function resetModuleShortcuts(module: string) {
     const defs = shortcutSections.find(s => s.module === module)?.shortcuts ?? []
     for (const f of defs) {
-      shortcuts.value[f.id] = [...f.defaultKeys]
+      draftShortcuts.value[f.id] = [...f.defaultKeys]
+    }
+  }
+
+  /** 保存全部暂存修改：批量落盘并立即生效 */
+  async function save() {
+    const writes: Promise<void>[] = []
+    for (const [k, v] of Object.entries(draftValues.value)) {
+      writes.push(SetSetting(k, v))
+    }
+    for (const [k, v] of Object.entries(draftHidden.value)) {
+      writes.push(SetSetting(k, JSON.stringify(v)))
+    }
+    if (Object.keys(draftShortcuts.value).length > 0) {
+      writes.push(SetSetting('shortcuts', JSON.stringify({...shortcuts.value, ...draftShortcuts.value})))
     }
     try {
-      await SetSetting('shortcuts', JSON.stringify(shortcuts.value))
+      await Promise.all(writes)
+      // 暂存合并到已保存
+      values.value = {...values.value, ...draftValues.value}
+      hiddenLists.value = {...hiddenLists.value, ...draftHidden.value}
+      shortcuts.value = {...shortcuts.value, ...draftShortcuts.value}
     } catch (e) {
-      console.error('Failed to reset shortcuts:', e)
+      console.error('Failed to save settings:', e)
+      return false
     }
+    draftValues.value = {}
+    draftHidden.value = {}
+    draftShortcuts.value = {}
+    return true
+  }
+
+  /** 丢弃全部暂存修改（恢复已保存值） */
+  function discard() {
+    draftValues.value = {}
+    draftHidden.value = {}
+    draftShortcuts.value = {}
   }
 
   function setEngineShortcuts(list: any[]) {
@@ -123,13 +165,19 @@ export const useSettingsStore = defineStore('settings', () => {
     shortcuts,
     values,
     listFor,
+    draftListFor,
     getValue,
+    draftValue,
     setValue,
+    hasDraft,
     load,
     setHidden,
     keysFor,
+    draftKeysFor,
     setShortcut,
     resetModuleShortcuts,
+    save,
+    discard,
     engineShortcuts,
     setEngineShortcuts,
   }

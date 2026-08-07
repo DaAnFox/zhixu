@@ -28,7 +28,6 @@
   ],
   "exclude": [
     "node_modules",
-    "node_modules/speed-tiptap-editor/example",
     "src/editor-core/**/*.test.ts",
     "src/editor-core/**/*.spec.ts",
     "src/editor-core/features/ai",
