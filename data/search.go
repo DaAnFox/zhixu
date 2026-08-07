@@ -67,7 +67,7 @@ func Search(q string) ([]SearchResult, error) {
 		)
 		if err == nil {
 			defer rows.Close()
-			var out []SearchResult
+			out := make([]SearchResult, 0)
 			for rows.Next() {
 				var r SearchResult
 				var body string
@@ -90,7 +90,7 @@ func Search(q string) ([]SearchResult, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []SearchResult
+	out := make([]SearchResult, 0)
 	for rows.Next() {
 		var r SearchResult
 		var body string
