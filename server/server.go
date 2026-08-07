@@ -22,6 +22,7 @@ func NewRouter(assets fs.FS) *gin.Engine {
 	registerTaskRoutes(api)
 	registerNotebookRoutes(api)
 	registerKnowledgeRoutes(api)
+	registerMiscRoutes(api)
 
 	if assets != nil {
 		sub, err := fs.Sub(assets, "frontend/dist")
