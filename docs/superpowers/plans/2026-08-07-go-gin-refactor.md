@@ -12,6 +12,15 @@
 
 **执行顺序:** 阶段 A(服务+API+前端调用链)→ B(前端精简)→ C(文件能力)→ D(crypto)→ E(search)→ F(托盘/浏览器/热键)→ G(构建交付)。每个阶段结束必须可编译、测试通过、可运行。
 
+## 执行节奏与异常处理规则(2026-08-07 补充,必须遵守)
+
+1. **每 2 分钟反馈:** 每个任务/子任务执行期间,最多 2 分钟必须向用户输出一次进度反馈(评论或结果摘要),禁止长时间黑盒执行。
+2. **单条命令时长上限:** 除编译/全量测试外,单条命令控制在 60 秒内;超时未返回立即拆解为更小的步骤再执行。
+3. **后台进程启动规范:** 禁止用 `Start-Process -RedirectStandardOutput/-RedirectStandardError` 启动常驻进程(句柄被持有会导致命令永不结束);后台服务冒烟改用"无重定向启动 + curl -m 5 探测 + Stop-Process 清理"三步,每步独立短命令。
+4. **自动化优先:** 一切可写成 httptest 的验证(API、静态托管、SPA fallback)一律写成测试,减少对真实进程的依赖。
+5. **死循环处理:** 同一命令/任务连续失败或长时间无响应 ≥2 次,立即停止,定位根因(如环境约束、路径语义、句柄问题),向用户说明原因后重新制定该步方案,不盲目重试。
+6. **子代理通道失效时:** 若子代理无法接收任务或无产出,切换到控制器本地执行(仍按计划的任务顺序与质量标准),不反复空等。
+
 ---
 
 ## 文件结构总览
@@ -137,7 +146,6 @@ func internal(c *gin.Context, msg string)   { Fail(c, http.StatusInternalServerE
 package server
 
 import (
-	"embed"
 	"io/fs"
 	"net/http"
 	"strings"
@@ -145,11 +153,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-//go:embed all:../frontend/dist
-var distFS embed.FS
-
-// NewRouter 构建路由。distFS 为空(测试环境未构建前端)时仅注册 API。
-func NewRouter(_ any) *gin.Engine {
+// NewRouter 构建路由。assets 为前端静态资源(由 main 通过 go:embed 注入),
+// 为 nil(测试环境)时仅注册 API。
+func NewRouter(assets fs.FS) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
 
@@ -158,8 +164,11 @@ func NewRouter(_ any) *gin.Engine {
 		OK(c, gin.H{"status": "ok"})
 	})
 
-	sub, err := fs.Sub(distFS, "frontend/dist")
-	if err == nil {
+	if assets != nil {
+		sub, err := fs.Sub(assets, "frontend/dist")
+		if err != nil {
+			panic("frontend/dist not found in embedded assets: " + err.Error())
+		}
 		r.NoRoute(func(c *gin.Context) {
 			path := c.Request.URL.Path
 			if strings.HasPrefix(path, "/api/") {
@@ -180,14 +189,14 @@ func NewRouter(_ any) *gin.Engine {
 				notFound(c, "接口不存在")
 				return
 			}
-			c.String(http.StatusOK, "frontend/dist not built")
+			c.String(http.StatusOK, "assets not provided (test mode)")
 		})
 	}
 	return r
 }
 ```
 
-> 注:`go:embed all:../frontend/dist` 要求编译时存在 `frontend/dist`(已构建)。测试环境同样会嵌入该目录,不影响 API 测试。若目录不存在,`go build` 会报错,需先 `npm run build`。
+> 注:`go:embed` 不支持父目录路径,静态资源由根包 `main` 的 `//go:embed all:frontend/dist` 注入(阶段 F 接线);server 包仅接收 `fs.FS`,保持可测试性。
 
 - [ ] **Step 5:运行测试确认通过**
 
@@ -1460,9 +1469,58 @@ Expected: 全部通过;`frontend/dist` 更新
 Run: `go test ./...`
 Expected: PASS
 
-- [ ] **Step 5:本地冒烟(需用户确认执行)**
+- [ ] **Step 5:创建开发入口并本地冒烟(用户已授权直接验证)**
 
-在沙箱外启动:`go run .` 后浏览器访问 `http://127.0.0.1:17321`,确认四个模块 CRUD 正常(此时尚无托盘/浏览器自动拉起,属预期)。
+新建 `cmd/devserver/main.go`(开发用临时入口,阶段 F 后由 main 取代):
+
+```go
+package main
+
+import (
+	"log"
+	"net/http"
+	"os"
+
+	"zhixu/data"
+	"zhixu/server"
+)
+
+func main() {
+	if err := data.InitDB(); err != nil {
+		log.Fatal("db init:", err)
+	}
+	defer data.Close()
+	// 开发入口:直接从磁盘读取前端产物(go:embed 由正式 main 负责)
+	r := server.NewRouter(os.DirFS("frontend/dist"))
+	log.Println("dev server: http://127.0.0.1:17321")
+	if err := http.ListenAndServe("127.0.0.1:17321", r); err != nil {
+		log.Fatal("listen:", err)
+	}
+}
+```
+
+> 注:`go:embed` 只能引用包目录内文件,开发入口改用 `os.DirFS` 从磁盘加载 `frontend/dist`(需在项目根运行);正式打包时由根包 `main` 的 embed 注入(阶段 F)。
+
+启动并验证(分三步,每步独立短命令;禁用人重定向):
+
+```powershell
+# 1) 编译(独立命令)
+go build -o $env:TEMP\devserver.exe ./cmd/devserver
+
+# 2) 启动(无 -RedirectStandardOutput,避免句柄挂起)
+$p = Start-Process -FilePath $env:TEMP\devserver.exe -WorkingDirectory 'D:\Code\MyTest\GoDemo' -WindowStyle Hidden -PassThru
+Start-Sleep -Seconds 3
+
+# 3) 探测(curl 强制 5 秒超时)
+curl.exe -s -m 5 -o NUL -w "health:%{http_code}\n" http://127.0.0.1:17321/api/system/health
+curl.exe -s -m 5 -o NUL -w "projects:%{http_code}\n" http://127.0.0.1:17321/api/projects
+curl.exe -s -m 5 -o NUL -w "index:%{http_code}\n" http://127.0.0.1:17321/
+
+# 4) 清理
+Stop-Process -Id $p.Id -Force
+```
+
+确认三个端点返回 200(此时尚无托盘/浏览器自动拉起,属预期)。冒烟通过后提交:
 
 - [ ] **Step 6:提交**
 
