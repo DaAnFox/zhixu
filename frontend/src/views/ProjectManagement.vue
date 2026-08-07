@@ -544,7 +544,7 @@ onUnmounted(() => {
          @mouseleave="closeActionMenu">
       <div class="action-menu-header">{{ actionMenuTask.name }}</div>
       <div class="action-menu-divider"></div>
-      <template v-if="actionMenuTask.status === 'paused' || actionMenuTask.status === 'abandoned'">
+      <template v-if="actionMenuTask.status === 'paused' || actionMenuTask.status === 'abandoned' || actionMenuTask.status === 'done'">
         <div class="action-item" @click="executeAction('resume')">
           <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
           <span>恢复到待办</span>
