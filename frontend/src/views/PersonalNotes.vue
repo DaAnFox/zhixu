@@ -666,26 +666,26 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex flex-col h-full">
+  <a-flex vertical class="h-full">
     <!-- 内容区：左栏（搜索/日历/写今天/树）+ 右栏（编辑器/状态栏） -->
     <main class="flex-1 overflow-hidden min-h-0 flex">
       <!-- 左栏 -->
-      <div class="w-[240px] shrink-0 border-r p-4 flex flex-col gap-3 overflow-y-auto"
-           style="border-color: var(--border); background: var(--card);">
+      <a-flex vertical class="tree-pane gap-3"
+               style="border-color: var(--border); background: var(--card);">
         <!-- 账本 Tab（固定 工作/学习/生活，位于左栏内，PRD） -->
         <div class="ledger-tabs">
           <button v-for="n in store.ledgers" :key="n.id"
                   class="ledger-tab" :class="{active: store.activeNotebookId === n.id}"
                   @click="store.selectNotebook(n.id)">
-            <svg v-if="n.name === '工作'" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
-            <svg v-else-if="n.name === '学习'" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
-            <svg v-else class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+            <svg v-if="n.name === '工作'" class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+            <svg v-else-if="n.name === '学习'" class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+            <svg v-else class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
             <span>{{ n.name }}</span>
           </button>
         </div>
         <!-- 搜索日志 -->
         <div class="sidebar-search">
-          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           <input v-model="searchQuery" placeholder="搜索日志..." class="search-input" />
           <button v-if="searchQuery" class="search-clear" @click="searchQuery = ''">×</button>
         </div>
@@ -709,10 +709,10 @@ onUnmounted(() => {
                     :disabled="isCurrentMonth"
                     :style="isCurrentMonth ? 'color: var(--ink-3); opacity: 0.4; cursor: not-allowed;' : 'color: var(--muted-foreground);'">›</button>
           </div>
-          <div class="grid grid-cols-7 gap-0 text-center text-[10px] font-medium mb-0.5" style="color: var(--muted-foreground);">
+          <div class="calendar-grid cal-weekdays mb-0.5" style="color: var(--muted-foreground);">
             <span v-for="wd in weekDays" :key="wd" class="py-0.5">{{ wd }}</span>
           </div>
-          <div class="grid grid-cols-7 gap-0 justify-items-center">
+          <div class="calendar-grid justify-items-center">
             <div v-for="i in firstDayOfWeek" :key="'e'+i"></div>
             <div v-for="d in daysInMonth" :key="d"
                  @click="onSelectDate(d)"
@@ -730,7 +730,7 @@ onUnmounted(() => {
 
         <!-- 写今天的日志 -->
         <button v-if="!searchQuery" class="write-today-btn" @click="writeToday">
-          <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
           写今天的日志
         </button>
 
@@ -788,10 +788,10 @@ onUnmounted(() => {
             <div v-if="tagTree.length === 0" class="tree-empty">暂无标签</div>
           </template>
         </div>
-      </div>
+      </a-flex>
 
       <!-- 右栏：编辑器 -->
-      <div class="flex-1 flex flex-col overflow-hidden">
+      <a-flex vertical class="flex-1 overflow-hidden">
         <!-- 标题栏（与左栏账本 Tab 同高，无下划线，直接编辑实时保存） -->
         <div class="title-bar">
           <span class="title-default">{{ defaultTitleOf(store.currentDate) }}</span>
@@ -825,7 +825,7 @@ onUnmounted(() => {
             <span>已输入 {{ charCount }} 字</span>
             <div class="tag-bar-wrap">
               <div class="tag-bar" @click="showTagPopover = !showTagPopover">
-                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2z"/><circle cx="7" cy="7" r="1.5" fill="currentColor"/></svg>
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2z"/><circle cx="7" cy="7" r="1.5" fill="currentColor"/></svg>
                 <template v-if="currentDiaryTags.length === 0">
                   <span class="tag-placeholder">（点击添加标签）</span>
                 </template>
@@ -853,13 +853,13 @@ onUnmounted(() => {
           </div>
           <div class="status-right">
             <span class="save-indicator" :class="{saving: saveState === 'saving'}">
-              <svg v-if="saveState === 'saving'" class="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
-              <svg v-else class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg>
+              <svg v-if="saveState === 'saving'" class="icon-xs animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+              <svg v-else class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg>
               {{ saveState === 'saving' ? '保存中…' : '已自动保存' }}
             </span>
           </div>
         </div>
-      </div>
+      </a-flex>
     </main>
 
     <!-- 标签管理弹窗（PRD 日志·标签管理弹窗.html：新增/重命名/删除带引用确认） -->
@@ -868,7 +868,7 @@ onUnmounted(() => {
         <div class="tag-manager-header">
           <h3>标签管理</h3>
           <button class="tag-manager-close" aria-label="关闭" @click="showTagManager = false">
-            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
         <div class="tag-manager-body">
@@ -876,7 +876,7 @@ onUnmounted(() => {
             <input v-model="tagManagerNew" class="tag-manager-new-input" placeholder="输入新标签名称"
                    @keyup.enter="onAddTagManager" />
             <button class="btn-add" @click="onAddTagManager">
-              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
               添加
             </button>
           </div>
@@ -912,7 +912,7 @@ onUnmounted(() => {
            :style="{left: contextMenu.x + 'px', top: contextMenu.y + 'px'}"
            @mouseleave="closeDiaryMenu">
         <div class="context-item danger" @click="requestDeleteDiary">
-          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+          <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
           <span>删除日志</span>
         </div>
       </div>
@@ -930,7 +930,7 @@ onUnmounted(() => {
     >
       <div class="confirm-content">
         <div class="confirm-icon-wrap">
-          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/></svg>
+          <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/></svg>
         </div>
         <div>
           <p class="text-body">确定删除 <span class="confirm-warn">{{ confirmDeleteDiary?.date }}</span> 的这篇日志吗？</p>
@@ -942,7 +942,7 @@ onUnmounted(() => {
         <a-button type="primary" danger @click="onConfirmDeleteDiary">确认删除</a-button>
       </div>
     </a-modal>
-  </div>
+  </a-flex>
 </template>
 
 <style scoped>
