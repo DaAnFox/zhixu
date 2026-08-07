@@ -703,11 +703,10 @@ onUnmounted(() => {
         <!-- 月历 -->
         <div v-if="!searchQuery">
           <div class="flex items-center justify-between mb-1.5">
-            <button @click="prevMonth" class="p-1 rounded-[var(--radius-sm)] transition-colors" style="color: var(--muted-foreground);">‹</button>
+            <button @click="prevMonth" class="cal-nav-btn" aria-label="上一月">‹</button>
             <span class="text-[13px] font-semibold">{{ calYear }}年{{ calMonth }}月</span>
-            <button @click="nextMonth" class="p-1 rounded-[var(--radius-sm)] transition-colors"
-                    :disabled="isCurrentMonth"
-                    :style="isCurrentMonth ? 'color: var(--ink-3); opacity: 0.4; cursor: not-allowed;' : 'color: var(--muted-foreground);'">›</button>
+            <button @click="nextMonth" class="cal-nav-btn" aria-label="下一月"
+                    :disabled="isCurrentMonth">›</button>
           </div>
           <div class="calendar-grid cal-weekdays mb-0.5" style="color: var(--muted-foreground);">
             <span v-for="wd in weekDays" :key="wd" class="py-0.5">{{ wd }}</span>
@@ -1153,6 +1152,21 @@ onUnmounted(() => {
 .tree-empty { padding: 16px 8px; text-align: center; font-size: 12px; color: var(--ink-3); font-style: italic; }
 
 /* ── 日历 ── */
+.cal-nav-btn {
+  background: transparent;
+  border: none;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+.cal-nav-btn:hover { color: var(--primary); background: var(--muted); }
+.cal-nav-btn:disabled { color: var(--ink-3); opacity: 0.4; cursor: not-allowed; }
+.cal-nav-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .cal-day {
   width: 22px;
   height: 22px;

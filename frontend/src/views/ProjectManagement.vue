@@ -1348,8 +1348,15 @@ onUnmounted(() => {
   text-overflow: ellipsis;
 }
 
-/* 跟进记录区：唯一可滚动区域 */
-.drawer-followup { flex: 1; overflow-y: auto; padding: 14px 20px; min-height: 0; }
+/* 跟进记录区：标题固定，列表独立滚动 */
+.drawer-followup {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 20px;
+  overflow: hidden;
+}
 .followup-title {
   font-size: 14px;
   font-weight: 600;
@@ -1368,7 +1375,15 @@ onUnmounted(() => {
   padding: 2px 8px;
   border-radius: 999px;
 }
-.followup-list { display: flex; flex-direction: column; gap: 8px; }
+.followup-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
 .followup-item {
   background: var(--muted);
   border-radius: var(--radius-md);

@@ -167,6 +167,7 @@ body {
 .mt-3 { margin-top: 12px; }
 .opacity-40 { opacity: 0.4; }
 .fixed { position: fixed; }
+.relative { position: relative; }
 .inset-0 { inset: 0; }
 .z-40 { z-index: 40; }
 
