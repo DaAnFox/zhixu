@@ -6,7 +6,6 @@
  */
 
 export const themeConfig = {
-  cssVar: true,
   token: {
     colorPrimary: '#4F6DF7',
     colorPrimaryHover: '#6E87F9',

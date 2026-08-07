@@ -5,6 +5,29 @@ import App from './App.vue'
 import router from './router'
 import './style.css'
 import 'ant-design-vue/dist/reset.css'
+import {themeConfig} from './config/antd-theme'
+
+// 将 antd token 注入为全局 CSS 变量,自定义样式通过 var(--ant-*) 联动主题
+const token = themeConfig.token
+const cssVarMap: Record<string, string | undefined> = {
+  '--ant-color-primary': token.colorPrimary,
+  '--ant-color-bg-layout': token.colorBgLayout,
+  '--ant-color-bg-container': token.colorBgContainer,
+  '--ant-color-bg-elevated': token.colorBgElevated,
+  '--ant-color-bg-spotlight': token.colorBgSpotlight,
+  '--ant-color-text': token.colorText,
+  '--ant-color-text-secondary': token.colorTextSecondary,
+  '--ant-color-text-tertiary': token.colorTextTertiary,
+  '--ant-color-border': token.colorBorder,
+  '--ant-color-success': token.colorSuccess,
+  '--ant-color-warning': token.colorWarning,
+  '--ant-color-error': token.colorError,
+  '--ant-color-info': token.colorInfo,
+  '--ant-color-white': '#FFFFFF',
+}
+for (const [k, v] of Object.entries(cssVarMap)) {
+  if (v) document.documentElement.style.setProperty(k, v)
+}
 
 const app = createApp(App)
 app.use(createPinia())
