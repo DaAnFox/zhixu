@@ -16,7 +16,9 @@ import {
   FolderOutlined,
   FolderAddOutlined,
   FileOutlined,
+  FileWordOutlined,
 } from '@ant-design/icons-vue'
+import * as systemApi from '../api/system'
 
 const store = useKnowledgeStore()
 const settings = useSettingsStore()
@@ -1147,6 +1149,8 @@ async function handleMenuAction(action: string) {
       moveTargetDoc.value = node
       moveTargetCatId.value = ''
       showMoveDocModal.value = true
+    } else if (action === 'exportDocWord') {
+      await systemApi.exportWord(node.id)
     } else if (action === 'delete') {
       confirmDeleteCat.value = node
     } else if (action === 'deleteDoc') {
@@ -1647,6 +1651,9 @@ onUnmounted(() => {
           </div>
           <div class="menu-item" @click="handleMenuAction('moveDoc')">
             <FolderOutlined /> 移动到...
+          </div>
+          <div class="menu-item" @click="handleMenuAction('exportDocWord')">
+            <FileWordOutlined /> 导出 Word
           </div>
           <div class="menu-divider"></div>
           <div class="menu-item danger" @click="handleMenuAction('deleteDoc')">

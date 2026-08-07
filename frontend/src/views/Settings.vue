@@ -5,9 +5,21 @@ import type {SettingsTreeNode, SwitchOption} from '../config/settings-schema'
 import {useSettingsStore} from '../stores/settings'
 import {setEngineShortcuts} from '../utils/shortcut-manager'
 import ShortcutSetting from '../components/ShortcutSetting.vue'
+import {message} from 'ant-design-vue'
+import * as systemApi from '../api/system'
 
 const settings = useSettingsStore()
 const selected = ref<string>('global.shortcut')
+
+/** 导出全部数据：调用后端备份接口并提示结果 */
+async function onExportAll() {
+  try {
+    const r = await systemApi.backupData()
+    message.success(`备份完成:${r.path}`)
+  } catch {
+    // 拦截器已提示错误
+  }
+}
 
 /** 分类折叠状态（默认全部展开） */
 const expandedCategories = ref<Set<string>>(new Set(settingsTree.map(n => n.id)))
@@ -236,7 +248,7 @@ onUnmounted(() => {
                 <span class="setting-row-label">数据导出</span>
                 <span class="setting-row-desc">将全部数据导出为备份文件</span>
               </div>
-              <a-button ghost>导出全部数据</a-button>
+              <a-button ghost @click="onExportAll">导出全部数据</a-button>
             </div>
           </div>
         </template>
