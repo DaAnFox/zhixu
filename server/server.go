@@ -23,6 +23,7 @@ func NewRouter(assets fs.FS) *gin.Engine {
 	registerNotebookRoutes(api)
 	registerKnowledgeRoutes(api)
 	registerMiscRoutes(api)
+	registerFileRoutes(api)
 
 	if assets != nil {
 		sub := assets

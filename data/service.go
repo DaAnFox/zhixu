@@ -4,6 +4,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -858,4 +861,38 @@ func SetSetting(key, value string) error {
 		return fmt.Errorf("set setting %q: %w", key, err)
 	}
 	return nil
+}
+
+// BackupDatabase 将当前 db 与 wal 复制到 data/backups/zhixu-<ts>/。
+func BackupDatabase() (string, int64, error) {
+	dataDir := GetDataDir()
+	ts := time.Now().Format("20060102-150405")
+	dest := filepath.Join(dataDir, "backups", "zhixu-"+ts)
+	if err := os.MkdirAll(dest, 0755); err != nil {
+		return "", 0, err
+	}
+	var total int64
+	for _, name := range []string{"zhixu.db", "zhixu.db-wal", "zhixu.db-shm"} {
+		src := filepath.Join(dataDir, name)
+		if _, err := os.Stat(src); err != nil {
+			continue
+		}
+		in, err := os.Open(src)
+		if err != nil {
+			return "", 0, err
+		}
+		out, err := os.Create(filepath.Join(dest, name))
+		if err != nil {
+			in.Close()
+			return "", 0, err
+		}
+		n, err := io.Copy(out, in)
+		in.Close()
+		out.Close()
+		if err != nil {
+			return "", 0, err
+		}
+		total += n
+	}
+	return dest, total, nil
 }
