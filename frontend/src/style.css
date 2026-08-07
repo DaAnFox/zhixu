@@ -162,6 +162,11 @@ body {
 .text-\[13px\] { font-size: 13px; }
 .text-\[10px\] { font-size: 10px; }
 .rounded-\[var\(--radius-sm\)\] { border-radius: var(--radius-sm); }
+.mb-2 { margin-bottom: 8px; }
+.opacity-40 { opacity: 0.4; }
+.fixed { position: fixed; }
+.inset-0 { inset: 0; }
+.z-40 { z-index: 40; }
 
 /* 侧边栏面板(日志/项目共用) */
 .tree-pane {
@@ -181,6 +186,12 @@ body {
 .calendar-grid.cal-weekdays {
   text-align: center;
   font-size: 10px;
+}
+
+/* 项目/任务 40px 图标块 */
+.project-avatar {
+  width: 40px;
+  height: 40px;
 }
 
 /* ── 知序弹窗统一（zhixu-modal）：接管 AntD Modal 内边距,消除 content+body 双重叠加 ── */
