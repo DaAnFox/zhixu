@@ -4,9 +4,9 @@ import {useRoute, useRouter} from 'vue-router'
 import {useAppStore} from './stores/app'
 import {useSettingsStore} from './stores/settings'
 import {themeConfig} from './config/antd-theme'
-import {CheckSquare, NotebookPen, BookOpen, Settings} from 'lucide-vue-next'
+import {CheckSquareOutlined, EditOutlined, BookOutlined, SettingOutlined} from '@ant-design/icons-vue'
 import {initShortcutManager, registerAction, unregisterAction, setCurrentModule} from './utils/shortcut-manager'
-import {ToggleWindow, SetWindowHotkey} from '../wailsjs/go/main/App'
+import * as systemApi from './api/system'
 
 const route = useRoute()
 const router = useRouter()
@@ -14,10 +14,10 @@ const store = useAppStore()
 const settings = useSettingsStore()
 
 const navItems = [
-  {key: 'projects', icon: CheckSquare, label: 'TODO'},
-  {key: 'notes', icon: NotebookPen, label: '日志'},
-  {key: 'knowledge', icon: BookOpen, label: '知识'},
-  {key: 'settings', icon: Settings, label: '设置'},
+  {key: 'projects', icon: CheckSquareOutlined, label: 'TODO'},
+  {key: 'notes', icon: EditOutlined, label: '日志'},
+  {key: 'knowledge', icon: BookOutlined, label: '知识'},
+  {key: 'settings', icon: SettingOutlined, label: '设置'},
 ]
 
 const currentNav = computed(() => route.name as string)
@@ -40,11 +40,9 @@ onMounted(async () => {
   registerAction('switchSettings', () => navigateTo('settings'))
   // 显示/隐藏窗口（前端可见时触发；窗口隐藏后由系统热键恢复）
   registerAction('toggleWindow', () => {
-    try {
-      ToggleWindow()
-    } catch (e) {
+    systemApi.ToggleWindow().catch((e) => {
       console.warn('[Window] ToggleWindow 失败:', e)
-    }
+    })
   })
   setCurrentModule(route.name as string | null)
 })
@@ -57,11 +55,9 @@ watch(() => route.name, (name) => {
 watch(
   () => settings.keysFor('toggleWindow').join('+'),
   (sig) => {
-    try {
-      SetWindowHotkey(sig ? sig.split('+') : [])
-    } catch (e) {
+    systemApi.SetWindowHotkey(sig ? sig.split('+') : []).catch((e) => {
       console.warn('[Window] SetWindowHotkey 失败:', e)
-    }
+    })
   }
 )
 
@@ -100,7 +96,7 @@ onUnmounted(() => {
           :aria-current="currentNav === 'settings' ? 'page' : undefined"
           @click="navigateTo('settings')"
         >
-          <Settings />
+          <SettingOutlined />
           <span class="nav-label">设置</span>
         </button>
       </div>
