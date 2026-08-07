@@ -29,6 +29,18 @@ for (const [k, v] of Object.entries(cssVarMap)) {
   if (v) document.documentElement.style.setProperty(k, v)
 }
 
+// 滚动时临时显示滚动条(hover 时由 CSS 控制),停止滚动后自动隐藏
+let scrollbarTimer: number | undefined
+document.addEventListener('scroll', (e) => {
+  const el = e.target
+  if (!(el instanceof HTMLElement)) return
+  el.classList.add('scrolling')
+  if (scrollbarTimer) window.clearTimeout(scrollbarTimer)
+  scrollbarTimer = window.setTimeout(() => {
+    document.querySelectorAll('.scrolling').forEach(n => n.classList.remove('scrolling'))
+  }, 400)
+}, true)
+
 const app = createApp(App)
 app.use(createPinia())
 app.use(router)

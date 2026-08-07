@@ -121,7 +121,11 @@ body {
 /* ── Scrollbar styling ── */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--color-neutral-300); border-radius: 3px; }
+::-webkit-scrollbar-thumb { background: transparent; border-radius: 3px; }
+*:hover::-webkit-scrollbar-thumb,
+*.scrolling::-webkit-scrollbar-thumb {
+  background: var(--color-neutral-300);
+}
 ::-webkit-scrollbar-thumb:hover { background: var(--color-neutral-400); }
 
 .no-scrollbar::-webkit-scrollbar { display: none; }

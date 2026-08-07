@@ -1226,7 +1226,7 @@ onUnmounted(() => {
   min-height: 42px !important;
   border-bottom: 1px solid var(--border) !important;
 }
-.editor-layout :deep(.ne-ui-toolbar) { height: 42px !important; min-height: 42px !important; padding-top: 4px !important; padding-bottom: 4px !important; }
+.editor-layout :deep(.ne-ui-toolbar) { height: 42px !important; min-height: 42px !important; padding-top: 4px !important; padding-bottom: 4px !important; overflow: hidden; }
 .editor-layout :deep(.ne-ui-slash-card-select-menu),
 .editor-layout :deep(.ne-ui-boundary-popover) { height: 420px !important; max-height: 420px !important; }
 .editor-layout :deep(.ne-slash-overlay),

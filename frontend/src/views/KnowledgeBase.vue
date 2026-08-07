@@ -2329,17 +2329,7 @@ onUnmounted(() => {
   min-height: 42px !important;
   padding-top: 4px !important;
   padding-bottom: 4px !important;
-  overflow-x: auto;
-  overflow-y: hidden;
-  display: flex;
-}
-.editor-layout :deep(.ne-ui-toolbar > *) { flex-shrink: 0; }
-.editor-layout :deep(.ne-ui-toolbar > button:last-child) {
-  position: sticky;
-  right: 0;
-  z-index: 2;
-  background: var(--card);
-  box-shadow: -4px 0 8px rgba(15, 23, 42, 0.06);
+  overflow: hidden;
 }
 
 /* 右侧大纲面板 - absolute 定位（方案B）：不占 flex 位 → 编辑区自动全宽，
