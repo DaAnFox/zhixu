@@ -145,8 +145,8 @@ onUnmounted(() => {
           <p v-if="panelDesc" class="settings-topbar-desc">{{ panelDesc }}</p>
         </div>
         <button class="save-btn" :class="{active: settings.hasDraft}" :disabled="saving" @click="onSave">
-          <svg v-if="saving" class="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
-          <svg v-else class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+          <svg v-if="saving" class="icon-sm animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+          <svg v-else class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
           {{ saving ? '保存中…' : '保存' }}
         </button>
       </div>
@@ -195,10 +195,10 @@ onUnmounted(() => {
                   <span class="setting-row-label">{{ item.label }}</span>
                   <span v-if="item.description" class="setting-row-desc">{{ item.description }}</span>
                 </div>
-                <div class="mb-3 mt-3 flex gap-3">
+                <a-flex gap-3 class="mb-3 mt-3">
                   <a-button size="small" @click="setAll(selectedNode!.module!, item.key, item.options!, true)">全部显示</a-button>
                   <a-button size="small" @click="setAll(selectedNode!.module!, item.key, item.options!, false)">全部隐藏</a-button>
-                </div>
+                </a-flex>
                 <div v-for="group in groupsOf(item.options!)" :key="group" class="mb-3">
                   <p class="text-caption mb-1" style="color: var(--ink-2);">{{ group || '其他' }}</p>
                   <div class="toggle-grid">
@@ -229,7 +229,7 @@ onUnmounted(() => {
                 <span class="setting-row-label">数据存储位置</span>
                 <span class="setting-row-desc">exe 文件同级目录下的 data 文件夹</span>
               </div>
-              <a-typography-text code class="text-sm" style="color: var(--muted-foreground);">./data/</a-typography-text>
+              <a-typography-text code class="text-body" style="color: var(--muted-foreground);">./data/</a-typography-text>
             </div>
             <div class="setting-row">
               <div class="setting-row-text">
