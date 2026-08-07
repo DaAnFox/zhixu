@@ -377,13 +377,6 @@ function onKeydown(e: KeyboardEvent) {
   duePickerOpen.value = false
   if (store.showDetail) store.closeDetail()
 }
-watch(() => store.showDetail, async (v) => {
-  if (!v) return
-  await nextTick()
-  titleInput.value?.focus()
-  titleInput.value?.select()
-})
-
 async function onDetailField(field: string, e: Event) {
   if (!store.activeTask) return
   const val = (e.target as HTMLInputElement | HTMLSelectElement).value
@@ -1130,6 +1123,8 @@ onUnmounted(() => {
   border-radius: var(--radius-md);
   cursor: pointer;
   position: relative;
+  user-select: none;
+  -webkit-user-select: none;
   transition: background 140ms ease;
 }
 .task-row:hover { background: rgba(79, 109, 247, 0.04); }
