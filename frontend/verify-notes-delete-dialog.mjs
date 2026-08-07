@@ -6,12 +6,12 @@
  *   3. 弹窗布局：图标垂直居中、按钮区间距适中、高度紧凑
  *   4. 取消可关闭、确认可删除
  *   5. 最小窗口 820×600 菜单不越界
- * 前置：vite dev server 已启动（127.0.0.1:5173）；浏览器使用本机 Edge
+ * 前置：devserver 已启动（127.0.0.1:17321）；浏览器使用本机 Edge
  */
 import { chromium } from 'playwright'
 import { writeFileSync } from 'fs'
 
-const BASE = 'http://127.0.0.1:5173/#/notes'
+const BASE = 'http://127.0.0.1:17321/#/notes'
 const OUT_PREFIX = 'verify-notes-delete-dialog'
 
 async function main() {
@@ -38,11 +38,20 @@ async function main() {
   await page.waitForTimeout(1200)
 
   const nbId = await page.evaluate(async (date) => {
-    const app = window.go.main.App
-    const nbs = await app.ListNotebooks()
-    const nb = (nbs || []).find(n => n.name === '工作') || await app.CreateNotebook('工作')
-    const d = await app.CreateDiary(nb.id, date, '今日记录')
-    await app.UpdateDiary(d.id, {content: '<p>今日记录正文</p>'})
+    const api = async (method, url, body) => {
+      const r = await fetch(url, {
+        method,
+        headers: {'Content-Type': 'application/json'},
+        body: body ? JSON.stringify(body) : undefined,
+      })
+      const j = await r.json()
+      if (j.error) throw new Error(j.error.message)
+      return j.data
+    }
+    const nbs = await api('GET', '/api/notebooks')
+    const nb = (nbs || []).find(n => n.name === '工作') || await api('POST', '/api/notebooks', {name: '工作'})
+    const d = await api('POST', '/api/diaries', {notebookId: nb.id, date, title: '今日记录'})
+    await api('PATCH', `/api/diaries/${d.id}`, {updates: {content: '<p>今日记录正文</p>'}})
     return nb.id
   }, today)
   await page.reload({ waitUntil: 'domcontentloaded' })
@@ -123,9 +132,18 @@ async function main() {
 
   // ── 5. 最小窗口 820×600 菜单不越界 ──
   await page.evaluate(async ({date, nbId}) => {
-    const app = window.go.main.App
-    const d = await app.CreateDiary(nbId, date, '再建一篇')
-    await app.UpdateDiary(d.id, {content: '<p>再建一篇正文</p>'})
+    const api = async (method, url, body) => {
+      const r = await fetch(url, {
+        method,
+        headers: {'Content-Type': 'application/json'},
+        body: body ? JSON.stringify(body) : undefined,
+      })
+      const j = await r.json()
+      if (j.error) throw new Error(j.error.message)
+      return j.data
+    }
+    const d = await api('POST', '/api/diaries', {notebookId: nbId, date, title: '再建一篇'})
+    await api('PATCH', `/api/diaries/${d.id}`, {updates: {content: '<p>再建一篇正文</p>'}})
   }, {date: today, nbId})
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.waitForTimeout(1500)

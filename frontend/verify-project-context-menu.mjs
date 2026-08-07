@@ -7,12 +7,12 @@
  *   4. 删除确认弹窗：仅显示任务数量（不含任务列表）、可取消
  *   5. 点击外部关闭右键菜单
  *   6. 最小窗口 820×600 下不溢出
- * 前置：vite dev server 已启动（127.0.0.1:5173）；浏览器使用本机 Edge
+ * 前置：devserver 已启动（127.0.0.1:17321）；浏览器使用本机 Edge
  */
 import { chromium } from 'playwright'
 import { writeFileSync } from 'fs'
 
-const BASE = 'http://127.0.0.1:5173/#/projects'
+const BASE = 'http://127.0.0.1:17321/#/projects'
 const OUT_PREFIX = 'verify-project-context-menu'
 
 async function main() {
@@ -37,12 +37,21 @@ async function main() {
   await page.waitForTimeout(1200)
 
   await page.evaluate(async () => {
-    const app = window.go.main.App
-    const p = await app.CreateProject('官网改版')
-    const p2 = await app.CreateProject('数据中台迁移')
-    await app.CreateTask(p.id, '完成首页视觉稿')
-    await app.CreateTask(p.id, '响应式适配检查')
-    await app.CreateTask(p2.id, '旧库数据清洗')
+    const api = async (method, url, body) => {
+      const r = await fetch(url, {
+        method,
+        headers: {'Content-Type': 'application/json'},
+        body: body ? JSON.stringify(body) : undefined,
+      })
+      const j = await r.json()
+      if (j.error) throw new Error(j.error.message)
+      return j.data
+    }
+    const p = await api('POST', '/api/projects', {name: '官网改版'})
+    const p2 = await api('POST', '/api/projects', {name: '数据中台迁移'})
+    await api('POST', '/api/tasks', {projectId: p.id, name: '完成首页视觉稿'})
+    await api('POST', '/api/tasks', {projectId: p.id, name: '响应式适配检查'})
+    await api('POST', '/api/tasks', {projectId: p2.id, name: '旧库数据清洗'})
   })
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.waitForTimeout(1500)

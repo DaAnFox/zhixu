@@ -9,12 +9,12 @@
  *   6. 删除文档确认：可取消
  *   7. 移动文档弹窗样式
  *   8. 820×600 最小窗口下菜单不越界
- * 前置：vite dev server 已启动（127.0.0.1:5173）；浏览器使用本机 Edge
+ * 前置：devserver 已启动（127.0.0.1:17321）；浏览器使用本机 Edge
  */
 import { chromium } from 'playwright'
 import { writeFileSync } from 'fs'
 
-const BASE = 'http://127.0.0.1:5173/#/knowledge'
+const BASE = 'http://127.0.0.1:17321/#/knowledge'
 const OUT_PREFIX = 'verify-knowledge-context-menu'
 
 async function main() {
@@ -65,10 +65,19 @@ async function main() {
   await page.waitForTimeout(1200)
 
   const seed = await page.evaluate(async () => {
-    const app = window.go.main.App
-    const root = await app.CreateKnowledgeCategory('工程文档', null)
-    const d1 = await app.CreateKnowledgeDocument(root.id, '需求文档')
-    const d2 = await app.CreateKnowledgeDocument(root.id, '设计稿')
+    const api = async (method, url, body) => {
+      const r = await fetch(url, {
+        method,
+        headers: {'Content-Type': 'application/json'},
+        body: body ? JSON.stringify(body) : undefined,
+      })
+      const j = await r.json()
+      if (j.error) throw new Error(j.error.message)
+      return j.data
+    }
+    const root = await api('POST', '/api/knowledge/categories', {name: '工程文档', parentId: null})
+    const d1 = await api('POST', '/api/knowledge/documents', {categoryId: root.id, title: '需求文档'})
+    const d2 = await api('POST', '/api/knowledge/documents', {categoryId: root.id, title: '设计稿'})
     return { rootId: root.id, d1Id: d1.id, d2Id: d2.id }
   })
   await page.reload({ waitUntil: 'domcontentloaded' })

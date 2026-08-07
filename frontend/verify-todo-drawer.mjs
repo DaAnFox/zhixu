@@ -7,12 +7,12 @@
  *   4. 头部删除按钮 → 复用删除确认弹窗
  *   5. Esc 关闭抽屉
  *   6. 最小窗口 820×600 下不溢出
- * 前置：vite dev server 已启动（127.0.0.1:5173）；浏览器使用本机 Edge
+ * 前置：devserver 已启动（127.0.0.1:17321）；浏览器使用本机 Edge
  */
 import { chromium } from 'playwright'
 import { writeFileSync } from 'fs'
 
-const BASE = 'http://127.0.0.1:5173/#/projects'
+const BASE = 'http://127.0.0.1:17321/#/projects'
 const OUT_PREFIX = 'verify-todo-drawer'
 
 async function main() {
@@ -38,13 +38,22 @@ async function main() {
   await page.waitForTimeout(1200)
 
   const seed = await page.evaluate(async () => {
-    const app = window.go.main.App
-    const p = await app.CreateProject('演示项目')
-    const t1 = await app.CreateTask(p.id, '完成 Q3 述职汇报材料')
-    const t2 = await app.CreateTask(p.id, '响应式适配检查')
-    await app.UpdateTask(t1.id, { description: '梳理 Q3 重点项目进展、数据指标与下季度规划。', dueDate: '2026-08-10', priority: 'high', assignee: '林知' })
-    await app.AddFollowUp(t1.id, '2026-08-06', '已补充下季度规划初稿，等待评审反馈。')
-    await app.AddFollowUp(t1.id, '2026-08-05', '与市场部确认 Q3 用户增长数据口径。')
+    const api = async (method, url, body) => {
+      const r = await fetch(url, {
+        method,
+        headers: {'Content-Type': 'application/json'},
+        body: body ? JSON.stringify(body) : undefined,
+      })
+      const j = await r.json()
+      if (j.error) throw new Error(j.error.message)
+      return j.data
+    }
+    const p = await api('POST', '/api/projects', {name: '演示项目'})
+    const t1 = await api('POST', '/api/tasks', {projectId: p.id, name: '完成 Q3 述职汇报材料'})
+    const t2 = await api('POST', '/api/tasks', {projectId: p.id, name: '响应式适配检查'})
+    await api('PATCH', `/api/tasks/${t1.id}`, {updates: {description: '梳理 Q3 重点项目进展、数据指标与下季度规划。', dueDate: '2026-08-10', priority: 'high', assignee: '林知'}})
+    await api('POST', `/api/tasks/${t1.id}/follow-ups`, {date: '2026-08-06', text: '已补充下季度规划初稿，等待评审反馈。'})
+    await api('POST', `/api/tasks/${t1.id}/follow-ups`, {date: '2026-08-05', text: '与市场部确认 Q3 用户增长数据口径。'})
     return { projectId: p.id, taskId: t1.id, task2Id: t2.id }
   })
 

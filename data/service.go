@@ -39,7 +39,7 @@ func ListProjects() ([]*Project, error) {
 	}
 	defer rows.Close()
 
-	var projects []*Project
+	projects := make([]*Project, 0)
 	for rows.Next() {
 		p := &Project{}
 		var createdAt string
@@ -114,7 +114,7 @@ func ListTasks(projectID string) ([]*Task, error) {
 	}
 	defer rows.Close()
 
-	var tasks []*Task
+	tasks := make([]*Task, 0)
 	for rows.Next() {
 		t := &Task{}
 		var createdAt, updatedAt string
@@ -252,7 +252,7 @@ func ListNotebooks() ([]*Notebook, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var list []*Notebook
+	list := make([]*Notebook, 0)
 	for rows.Next() {
 		n := &Notebook{}
 		var ca string
@@ -503,7 +503,7 @@ func ListDiaryDates(notebookID string) ([]string, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var dates []string
+	dates := make([]string, 0)
 	for rows.Next() {
 		var d string
 		rows.Scan(&d)
@@ -557,7 +557,7 @@ func CleanAllEmptyDiaries(today string) error {
 }
 
 func scanDiaries(rows *sql.Rows) ([]*Diary, error) {
-	var list []*Diary
+	list := make([]*Diary, 0)
 	for rows.Next() {
 		d := &Diary{}
 		var weather, mood sql.NullString
@@ -600,7 +600,7 @@ func ListDiaryTags(notebookID string) ([]string, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var list []string
+	list := make([]string, 0)
 	for rows.Next() {
 		var n string
 		rows.Scan(&n)
@@ -885,7 +885,7 @@ func ListBacklinks(targetDocID string) ([]Backlink, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var list []Backlink
+	list := make([]Backlink, 0)
 	for rows.Next() {
 		b := Backlink{}
 		if err := rows.Scan(&b.SourceDocID, &b.TargetDocID, &b.Context, &b.SourceTitle); err != nil {
