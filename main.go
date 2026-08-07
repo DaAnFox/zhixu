@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,6 +21,9 @@ const (
 	listenAddr = "127.0.0.1:17321"
 	appURL     = "http://127.0.0.1:17321"
 )
+
+//go:embed all:frontend/dist
+var distFS embed.FS
 
 var (
 	httpServer *http.Server
@@ -53,7 +58,11 @@ func main() {
 	// 启动时清理历史空日记(沿用原逻辑)
 	_ = data.CleanAllEmptyDiaries(time.Now().Format("2006-01-02"))
 
-	router := server.NewRouter(nil)
+	dist, err := fs.Sub(distFS, "frontend/dist")
+	if err != nil {
+		fatal("前端资源嵌入失败", err)
+	}
+	router := server.NewRouter(dist)
 	httpServer = &http.Server{Addr: listenAddr, Handler: router}
 	server.SetWindowActions(openWindow, setWindowHotkey)
 	go func() {
