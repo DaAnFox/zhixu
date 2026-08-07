@@ -53,8 +53,8 @@ vi.mock('../../components/FloatToolbar.vue', () => ({
   default: defineComponent({ name: 'FloatToolbarStub', template: '<div />' }),
 }))
 
-// wailsjs 绑定 mock（解析到 frontend/wailsjs/go/main/App）
-vi.mock('../../../wailsjs/go/main/App', () => ({
+// API 层 mock（store 从 api 模块发起请求）
+vi.mock('../../api/knowledge', () => ({
   ListKnowledgeCategories: vi.fn(),
   ListAllKnowledgeDocuments: vi.fn(),
   GetKnowledgeDocument: vi.fn(),
@@ -64,6 +64,9 @@ vi.mock('../../../wailsjs/go/main/App', () => ({
   CreateKnowledgeDocument: vi.fn(),
   UpdateKnowledgeDocument: vi.fn(),
   DeleteKnowledgeDocument: vi.fn(),
+}))
+
+vi.mock('../../api/settings', () => ({
   GetSetting: vi.fn(),
   SetSetting: vi.fn(),
 }))
@@ -74,8 +77,8 @@ import {
   ListKnowledgeCategories,
   ListAllKnowledgeDocuments,
   GetKnowledgeDocument,
-  GetSetting,
-} from '../../../wailsjs/go/main/App'
+} from '../../api/knowledge'
+import { GetSetting } from '../../api/settings'
 
 function makeCat(partial: Record<string, unknown> = {}) {
   return { id: 'cat1', name: '工作', parentId: null, sortOrder: 1, createdAt: '', updatedAt: '', ...partial }

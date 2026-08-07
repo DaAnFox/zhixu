@@ -1,17 +1,18 @@
 import {defineStore} from 'pinia'
 import {ref, computed} from 'vue'
-import {CreateProject, ListProjects, UpdateProjectStatus, RenameProject, DeleteProject} from '../../wailsjs/go/main/App'
-import {CreateTask, ListTasks, UpdateTask, DeleteTask} from '../../wailsjs/go/main/App'
-import {AddFollowUp} from '../../wailsjs/go/main/App'
-import type {data} from '../../wailsjs/go/models'
+import {
+  CreateProject, ListProjects, UpdateProjectStatus, RenameProject, DeleteProject,
+  CreateTask, ListTasks, UpdateTask, DeleteTask, AddFollowUp,
+} from '../api/projects'
+import type {Project, Task} from '../types/models'
 
 export const useProjectStore = defineStore('project', () => {
   // 项目列表
-  const projects = ref<data.Project[]>([])
+  const projects = ref<Project[]>([])
   const activeProjectId = ref<string | null>(null)
 
   // 全部项目任务（PRD：侧边栏计数 + 跨项目视图）
-  const allTasks = ref<data.Task[]>([])
+  const allTasks = ref<Task[]>([])
   const activeTaskId = ref<string | null>(null)
 
   // PRD 视图模式：project | today | week | inbox | completed | abandoned | paused
@@ -99,7 +100,7 @@ export const useProjectStore = defineStore('project', () => {
 
   /** 加载全部项目任务 */
   async function loadAllTasks() {
-    const list: data.Task[] = []
+    const list: Task[] = []
     for (const p of projects.value) {
       const ts = await ListTasks(p.id)
       if (ts) list.push(...ts)
@@ -117,7 +118,7 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
-  async function updateProjectStatus(id: string, status: string) {
+  async function updateProjectStatus(id: string, status: Project['status']) {
     await UpdateProjectStatus(id, status)
     const p = projects.value.find(x => x.id === id)
     if (p) p.status = status

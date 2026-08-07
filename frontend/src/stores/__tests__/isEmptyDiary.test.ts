@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { isEmptyDiary, shouldShowDiaryOnTree } from '../notes'
-import type { data } from '../../../wailsjs/go/models'
+import type { Diary } from '../../types/models'
 
-function makeDiary(content: string, date = '2026-08-06'): data.Diary {
+function makeDiary(content: string, date = '2026-08-06'): Diary {
   return {
     id: '1',
     notebookId: 'nb1',
@@ -14,7 +14,7 @@ function makeDiary(content: string, date = '2026-08-06'): data.Diary {
     tags: [],
     createdAt: '',
     updatedAt: '',
-  } as unknown as data.Diary
+  } as unknown as Diary
 }
 
 describe('isEmptyDiary', () => {

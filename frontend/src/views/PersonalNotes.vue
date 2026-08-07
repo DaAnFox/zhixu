@@ -6,7 +6,7 @@ import {toolbarOptions, FONT_SCHEMES} from '../config/settings-schema'
 import {cleanPaste} from '../utils/paste-cleaner'
 import {YuqueRichText} from 'yuque-editor-core/vue'
 import type {YuqueEditorRef, UploadResult} from 'yuque-editor-core/editor'
-import type {data} from '../../wailsjs/go/models'
+import type {Diary} from '../types/models'
 
 const store = useNotesStore()
 const settings = useSettingsStore()
@@ -80,7 +80,7 @@ function expandToDate(date: string) {
 }
 
 const dateTree = computed(() => {
-  const map: Record<string, Record<string, data.Diary[]>> = {}
+  const map: Record<string, Record<string, Diary[]>> = {}
   for (const d of store.allDiaries) {
     // 不显示未来日期（与"不能写未来日志"一致）
     if (d.date > todayStr) continue
@@ -98,7 +98,7 @@ const dateTree = computed(() => {
   }))
 })
 const tagTree = computed(() => {
-  const map: Record<string, data.Diary[]> = {}
+  const map: Record<string, Diary[]> = {}
   for (const d of store.allDiaries) {
     if (d.date > todayStr) continue
     for (const t of d.tags || []) {
@@ -116,9 +116,9 @@ function writeToday() {
 }
 
 // ── PRD：日志节点右键删除（物理删除，需确认） ──
-const contextMenu = ref<{x: number, y: number, diary: data.Diary | null}>({x: 0, y: 0, diary: null})
+const contextMenu = ref<{x: number, y: number, diary: Diary | null}>({x: 0, y: 0, diary: null})
 const contextMenuEl = ref<HTMLElement | null>(null)
-function openDiaryMenu(d: data.Diary, e: MouseEvent) {
+function openDiaryMenu(d: Diary, e: MouseEvent) {
   e.preventDefault()
   contextMenu.value = {x: e.clientX, y: e.clientY, diary: d}
   // 边缘避让：菜单不超出视口（与 TODO/知识模块一致）
@@ -144,7 +144,7 @@ function requestDeleteDiary() {
   closeDiaryMenu()
   confirmDeleteDiary.value = d
 }
-const confirmDeleteDiary = ref<data.Diary | null>(null)
+const confirmDeleteDiary = ref<Diary | null>(null)
 const confirmDeleteDiaryVisible = computed({
   get: () => confirmDeleteDiary.value !== null,
   set: (v: boolean) => { if (!v) confirmDeleteDiary.value = null },
@@ -499,14 +499,14 @@ function hasCustomTitle(title: string | undefined, dateStr: string): boolean {
   return customTitleOf(title, dateStr) !== ''
 }
 /** 日期树条目标签：无自定义只显「5日 周三」，有自定义追加「- 标题」 */
-function dayLabel(d: data.Diary): string {
+function dayLabel(d: Diary): string {
   const day = parseInt(d.date.slice(8), 10)
   const base = `${day}日 ${weekdayOf(d.date)}`
   const custom = customTitleOf(d.title, d.date)
   return custom ? `${base} - ${custom}` : base
 }
 /** 标签树条目标签：无自定义显示默认标题（日期+周几），有自定义只显示自定义标题 */
-function tagDiaryLabel(d: data.Diary): string {
+function tagDiaryLabel(d: Diary): string {
   const custom = customTitleOf(d.title, d.date)
   return custom || defaultTitleOf(d.date)
 }

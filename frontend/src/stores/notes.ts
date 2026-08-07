@@ -2,18 +2,19 @@ import {defineStore} from 'pinia'
 import {ref, computed} from 'vue'
 import {
   CreateNotebook, ListNotebooks, UpdateNotebookStatus, RenameNotebook, DeleteNotebook,
+} from '../api/notebooks'
+import {
   FindDiary, CreateDiary, UpdateDiary, ListDiariesByNotebook, ListDiariesByTag,
-  DeleteDiary,
-  AddDiaryTag, RemoveDiaryTag, ListDiaryTags,
-} from '../../wailsjs/go/main/App'
-import type {data} from '../../wailsjs/go/models'
+  DeleteDiary, AddDiaryTag, RemoveDiaryTag, ListDiaryTags,
+} from '../api/diaries'
+import type {Notebook, Diary} from '../types/models'
 
 /**
  * 判断日记是否为空：判空唯一标准是正文（content）剥离 HTML 后无可见字符。
  * 标题不参与判空（只有标题没有正文视为空）。
  * 标签不参与判空（带标签但正文空仍视为空）。
  */
-export function isEmptyDiary(d: data.Diary): boolean {
+export function isEmptyDiary(d: Diary): boolean {
   const tmp = document.createElement('div')
   tmp.innerHTML = d.content || ''
   return !(tmp.textContent || '').trim()
@@ -24,12 +25,12 @@ export function isEmptyDiary(d: data.Diary): boolean {
  * - 非空日记（有正文）始终显示；
  * - 空日记只有「今天」（today 传入的系统日期）显示，其他日期的空日记不显示。
  */
-export function shouldShowDiaryOnTree(d: data.Diary, today: string): boolean {
+export function shouldShowDiaryOnTree(d: Diary, today: string): boolean {
   return !isEmptyDiary(d) || d.date === today
 }
 
 export const useNotesStore = defineStore('notes', () => {
-  const notebooks = ref<data.Notebook[]>([])
+  const notebooks = ref<Notebook[]>([])
   const activeNotebookId = ref<string | null>(null)
 
   // 固定三个账本（PRD：工作/学习/生活，不允许新增）
@@ -37,22 +38,22 @@ export const useNotesStore = defineStore('notes', () => {
   const ledgers = computed(() =>
     LEDGER_NAMES
       .map(name => notebooks.value.find(n => n.name === name))
-      .filter((n): n is data.Notebook => !!n)
+      .filter((n): n is Notebook => !!n)
   )
 
   // Calendar
   /** 系统当前日期（YYYY-MM-DD，与日历/树过滤的"今天"口径一致） */
   const todayStr = new Date().toISOString().slice(0, 10)
   const currentDate = ref(todayStr)
-  const currentDiary = ref<data.Diary | null>(null)
+  const currentDiary = ref<Diary | null>(null)
 
   // Tags
   const tags = ref<string[]>([])
   const selectedTag = ref<string | null>(null)
-  const tagDiaries = ref<data.Diary[]>([])
+  const tagDiaries = ref<Diary[]>([])
 
   // 全量日记（搜索 / 树模式数据源，已过滤空日记）
-  const allDiaries = ref<data.Diary[]>([])
+  const allDiaries = ref<Diary[]>([])
 
   // diaryDates 从 allDiaries（已过滤空日记）派生，避免重复全量查询
   // 自动跟随 allDiaries 变化，调用处无需手动刷新
@@ -144,7 +145,7 @@ export const useNotesStore = defineStore('notes', () => {
    * - 无日记 → 创建空日记（支持补写历史日期）
    * 用于 onMounted（今天）和点击日历历史日期。
    */
-  async function ensureDiaryForDate(date: string): Promise<data.Diary | null> {
+  async function ensureDiaryForDate(date: string): Promise<Diary | null> {
     if (!activeNotebookId.value) return null
     currentDate.value = date
     const existing = await FindDiary(activeNotebookId.value, date)
@@ -175,7 +176,7 @@ export const useNotesStore = defineStore('notes', () => {
    * 确保当前日期有日记记录（用户输入内容时调用）。
    * 若已有日记直接返回；若没有则创建一篇新日记。
    */
-  async function ensureDiary(): Promise<data.Diary | null> {
+  async function ensureDiary(): Promise<Diary | null> {
     if (!activeNotebookId.value) return null
     if (currentDiary.value) return currentDiary.value
     const d = await CreateDiary(activeNotebookId.value, currentDate.value, '')

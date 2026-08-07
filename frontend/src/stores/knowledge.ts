@@ -10,12 +10,12 @@ import {
   CreateKnowledgeDocument,
   UpdateKnowledgeDocument,
   DeleteKnowledgeDocument,
-} from '../../wailsjs/go/main/App'
+} from '../api/knowledge'
 
 export interface Category {
   id: string
   name: string
-  parentId?: string
+  parentId: string | null
   level: number
   sortOrder: number
 }

@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import {onMounted, onUnmounted, ref, computed, watch, nextTick} from 'vue'
 import {useProjectStore} from '../stores/project'
-import type {data} from '../../wailsjs/go/models'
+import type {Project, Task} from '../types/models'
 
 const store = useProjectStore()
 
@@ -92,7 +92,7 @@ function formatDateLabel(str?: string | null): string {
   const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
   return `${d.getMonth() + 1}月${d.getDate()}日 ${weekdays[d.getDay()]}`
 }
-function isOverdue(t: data.Task): boolean {
+function isOverdue(t: Task): boolean {
   if (!t.dueDate || t.status !== 'todo') return false
   const today = new Date(); today.setHours(0, 0, 0, 0)
   return new Date(t.dueDate + 'T00:00:00').getTime() < today.getTime()
@@ -104,7 +104,7 @@ function formatDateTime(iso?: string): string {
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
-function projectNameOf(t: data.Task): string {
+function projectNameOf(t: Task): string {
   return store.projects.find(p => p.id === t.projectId)?.name || ''
 }
 
@@ -117,19 +117,19 @@ async function quickAdd() {
 }
 
 // ── 任务勾选（已完成置灰；已放弃/暂停中不可直接完成） ──
-function canToggle(t: data.Task): boolean {
+function canToggle(t: Task): boolean {
   if (store.view === 'paused' || store.view === 'abandoned') return false
   return true
 }
-async function toggleDone(t: data.Task) {
+async function toggleDone(t: Task) {
   if (!canToggle(t)) return
   await store.updateTaskField(t.id, 'status', t.status === 'done' ? 'todo' : 'done')
 }
 
 // ── 任务操作浮窗（PRD：暂停/放弃/删除；暂停·放弃状态可恢复待办） ──
-const actionMenu = ref<{x: number, y: number, task: data.Task | null}>({x: 0, y: 0, task: null})
+const actionMenu = ref<{x: number, y: number, task: Task | null}>({x: 0, y: 0, task: null})
 const actionMenuTask = computed(() => actionMenu.value.task)
-function openActionMenu(task: data.Task, e: MouseEvent) {
+function openActionMenu(task: Task, e: MouseEvent) {
   const btn = e.currentTarget as HTMLElement
   const rect = btn.getBoundingClientRect()
   const menuWidth = 200
@@ -154,7 +154,7 @@ async function executeAction(action: string) {
 }
 
 // ── 删除确认（任务 / 项目，PRD 带警告与列表预览） ──
-const confirmDeleteTask = ref<data.Task | null>(null)
+const confirmDeleteTask = ref<Task | null>(null)
 const confirmDeleteTaskVisible = computed({
   get: () => confirmDeleteTask.value !== null,
   set: (v: boolean) => { if (!v) confirmDeleteTask.value = null },
@@ -165,7 +165,7 @@ async function onDeleteTask() {
   confirmDeleteTask.value = null
 }
 
-const confirmDeleteProject = ref<data.Project | null>(null)
+const confirmDeleteProject = ref<Project | null>(null)
 const confirmDeleteProjectVisible = computed({
   get: () => confirmDeleteProject.value !== null,
   set: (v: boolean) => { if (!v) confirmDeleteProject.value = null },
@@ -188,18 +188,18 @@ async function onCreateProject() {
   await store.addProject(pmNewName.value.trim())
   pmNewName.value = ''
 }
-async function onCloseProject(p: data.Project) {
+async function onCloseProject(p: Project) {
   await store.updateProjectStatus(p.id, 'closed')
 }
-async function onReopenProject(p: data.Project) {
+async function onReopenProject(p: Project) {
   await store.updateProjectStatus(p.id, 'active')
 }
 
 // ── 项目右键菜单（PRD：重命名/关闭/删除） ──
-const projectMenu = ref<{x: number, y: number, project: data.Project | null}>({x: 0, y: 0, project: null})
+const projectMenu = ref<{x: number, y: number, project: Project | null}>({x: 0, y: 0, project: null})
 const projectMenuProject = computed(() => projectMenu.value.project)
 const projectMenuRef = ref<HTMLElement | null>(null)
-function openProjectMenu(p: data.Project, e: MouseEvent) {
+function openProjectMenu(p: Project, e: MouseEvent) {
   e.preventDefault()
   closeActionMenu()
   const menuWidth = 160
@@ -230,7 +230,7 @@ function executeProjectAction(action: string) {
 }
 
 // ── 重命名项目弹窗（PRD） ──
-const renameTarget = ref<data.Project | null>(null)
+const renameTarget = ref<Project | null>(null)
 const renameName = ref('')
 const renameInputRef = ref<HTMLInputElement | null>(null)
 const renameVisible = computed({
@@ -252,7 +252,7 @@ watch(renameVisible, async (v) => {
 })
 
 // ── 关闭项目确认弹窗（PRD：数据保留，移入已关闭） ──
-const confirmCloseProject = ref<data.Project | null>(null)
+const confirmCloseProject = ref<Project | null>(null)
 const confirmCloseVisible = computed({
   get: () => confirmCloseProject.value !== null,
   set: (v: boolean) => { if (!v) confirmCloseProject.value = null },

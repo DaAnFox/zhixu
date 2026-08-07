@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { GetSetting, SetSetting } from '../../wailsjs/go/main/App'
+import { GetSetting, SetSetting } from '../api/settings'
 import { settingSections } from '../config/settings-schema'
 import { shortcutSections } from '../config/settings-schema'
 import type { ShortcutFunction } from '../config/settings-schema'
