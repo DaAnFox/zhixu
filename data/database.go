@@ -145,6 +145,23 @@ func migrate() error {
 
 	CREATE INDEX IF NOT EXISTS idx_knowledge_docs_category ON knowledge_documents(category_id);
 	CREATE INDEX IF NOT EXISTS idx_backlinks_target ON backlinks(target_doc_id);
+
+	CREATE TABLE IF NOT EXISTS search_snapshot (
+		doc_type   TEXT NOT NULL,
+		doc_id     TEXT NOT NULL,
+		title      TEXT NOT NULL DEFAULT '',
+		plain_text TEXT NOT NULL DEFAULT '',
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY (doc_type, doc_id)
+	);
+
+	CREATE VIRTUAL TABLE IF NOT EXISTS search_snapshot_fts USING fts5(
+		doc_type UNINDEXED,
+		doc_id UNINDEXED,
+		title,
+		plain_text,
+		tokenize='trigram'
+	);
 	`
 	_, err := db.Exec(schema)
 	if err != nil {

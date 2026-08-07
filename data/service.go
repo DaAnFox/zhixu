@@ -281,6 +281,7 @@ func DeleteDiary(id string) error {
 	if err != nil {
 		return fmt.Errorf("delete diary: %w", err)
 	}
+	_ = DeleteSnapshot("diary", id)
 	return nil
 }
 
@@ -409,7 +410,9 @@ func UpdateDiary(id string, updates map[string]interface{}) error {
 	}
 
 	// 正文加密落库(空串/未启用加密时原样返回)
+	var plainContent string
 	if plain, ok := updates["content"].(string); ok {
+		plainContent = plain
 		enc, err := EncryptContent(plain)
 		if err != nil {
 			return err
@@ -449,7 +452,14 @@ func UpdateDiary(id string, updates map[string]interface{}) error {
 			return fmt.Errorf("update %s: %w", k, err)
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit diary: %w", err)
+	}
+	// 同步检索快照(内容或标题变更)
+	if plainContent != "" || updates["title"] != nil {
+		_ = syncDiarySnapshot(id, plainContent, updates["title"])
+	}
+	return nil
 }
 
 func ListDiariesByNotebook(notebookID string) ([]*Diary, error) {
@@ -756,7 +766,9 @@ func GetKnowledgeDocument(id string) (*KnowledgeDocument, error) {
 
 func UpdateKnowledgeDocument(id string, updates map[string]interface{}) error {
 	// 正文加密落库(空串/未启用加密时原样返回)
+	var plainContent string
 	if plain, ok := updates["content"].(string); ok {
+		plainContent = plain
 		enc, err := EncryptContent(plain)
 		if err != nil {
 			return err
@@ -792,7 +804,14 @@ func UpdateKnowledgeDocument(id string, updates map[string]interface{}) error {
 		}
 	}
 
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit doc: %w", err)
+	}
+	// 同步检索快照(内容或标题变更)
+	if plainContent != "" || updates["title"] != nil {
+		_ = syncDocSnapshot(id, plainContent, updates["title"])
+	}
+	return nil
 }
 
 func DeleteKnowledgeDocument(id string) error {
@@ -808,7 +827,11 @@ func DeleteKnowledgeDocument(id string) error {
 	if _, err = tx.Exec("DELETE FROM knowledge_documents WHERE id = ?", id); err != nil {
 		return fmt.Errorf("delete doc: %w", err)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete doc: %w", err)
+	}
+	_ = DeleteSnapshot("knowledge", id)
+	return nil
 }
 
 func scanKnowledgeDocs(rows *sql.Rows) ([]*KnowledgeDocument, error) {
