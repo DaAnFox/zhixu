@@ -170,10 +170,10 @@ function defaultKeysOf(id: string): string[] {
 
 <template>
   <div class="shortcut-section">
-    <div class="flex items-center justify-between mb-4">
+    <a-flex justify="space-between" align="center" class="mb-4">
       <p class="text-caption mb-0" style="color: var(--ink-2);">自定义快捷键配置</p>
       <a-button size="small" @click="resetModule">恢复默认</a-button>
-    </div>
+    </a-flex>
 
     <!-- 单表格：分组用 colspan 行，列宽全局对齐 -->
     <table class="settings-table">
