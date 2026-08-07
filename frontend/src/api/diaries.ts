@@ -3,8 +3,6 @@ import type {Diary} from '../types/models'
 
 export const FindDiary = (notebookId: string, date: string) =>
   http.get<never, {data: Diary | null}>(`/notebooks/${notebookId}/diaries/${date}`).then(r => r.data)
-export const GetDiary = (id: string) =>
-  http.get<never, {data: Diary}>(`/diaries/${id}`).then(r => r.data)
 export const CreateDiary = (notebookId: string, date: string, title: string) =>
   http.post<never, {data: Diary}>('/diaries', {notebookId, date, title}).then(r => r.data)
 export const UpdateDiary = (id: string, updates: Record<string, unknown>) =>

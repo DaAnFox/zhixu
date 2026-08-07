@@ -19,13 +19,3 @@ export const UpdateKnowledgeDocument = (id: string, updates: Record<string, unkn
   http.patch(`/knowledge/documents/${id}`, {updates})
 export const DeleteKnowledgeDocument = (id: string) =>
   http.delete(`/knowledge/documents/${id}`)
-
-export interface SearchResult {
-  docType: 'knowledge' | 'diary'
-  docId: string
-  title: string
-  snippet: string
-}
-
-export const searchAll = (q: string) =>
-  http.get<never, {data: SearchResult[]}>('/search', {params: {q}}).then(r => r.data)
