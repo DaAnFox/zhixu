@@ -18,6 +18,8 @@ func NewRouter(assets fs.FS) *gin.Engine {
 	api.GET("/system/health", func(c *gin.Context) {
 		OK(c, gin.H{"status": "ok"})
 	})
+	registerProjectRoutes(api)
+	registerTaskRoutes(api)
 
 	if assets != nil {
 		sub, err := fs.Sub(assets, "frontend/dist")
