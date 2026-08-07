@@ -84,7 +84,7 @@ onUnmounted(() => {
           :aria-current="currentNav === item.key ? 'page' : undefined"
           @click="navigateTo(item.key)"
         >
-          <component :is="item.icon" />
+          <component :is="item.icon" class="icon-lg" />
           <span class="nav-label">{{ item.label }}</span>
         </button>
       </div>
@@ -96,22 +96,19 @@ onUnmounted(() => {
           :aria-current="currentNav === 'settings' ? 'page' : undefined"
           @click="navigateTo('settings')"
         >
-          <SettingOutlined />
+          <SettingOutlined class="icon-lg" />
           <span class="nav-label">设置</span>
         </button>
       </div>
     </aside>
 
     <!-- MAIN CONTENT AREA -->
-    <div class="flex flex-col transition-all duration-200 ease-out h-screen"
-         :style="{
-           marginLeft: '56px',
-         }">
-      <!-- Router View -->
-      <main class="flex-1 min-h-0 flex flex-col overflow-y-auto" style="background: var(--background);">
+    <a-flex vertical class="h-screen"
+            :style="{marginLeft: '56px', transition: 'all 140ms ease'}">
+      <main class="flex-1 overflow-y-auto" style="background: var(--background);">
         <router-view />
       </main>
-    </div>
+    </a-flex>
 
   </div>
   </a-config-provider>
