@@ -408,6 +408,15 @@ func UpdateDiary(id string, updates map[string]interface{}) error {
 		}
 	}
 
+	// 正文加密落库(空串/未启用加密时原样返回)
+	if plain, ok := updates["content"].(string); ok {
+		enc, err := EncryptContent(plain)
+		if err != nil {
+			return err
+		}
+		updates["content"] = enc
+	}
+
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -535,6 +544,9 @@ func scanDiaries(rows *sql.Rows) ([]*Diary, error) {
 		d.UpdatedAt, _ = time.Parse(time.RFC3339, ua)
 		json.Unmarshal([]byte(tags), &d.Tags)
 		if d.Tags == nil { d.Tags = []string{} }
+		if plain, err := DecryptContent(d.Content); err == nil {
+			d.Content = plain
+		}
 		list = append(list, d)
 	}
 	if err := rows.Err(); err != nil {
@@ -743,6 +755,15 @@ func GetKnowledgeDocument(id string) (*KnowledgeDocument, error) {
 }
 
 func UpdateKnowledgeDocument(id string, updates map[string]interface{}) error {
+	// 正文加密落库(空串/未启用加密时原样返回)
+	if plain, ok := updates["content"].(string); ok {
+		enc, err := EncryptContent(plain)
+		if err != nil {
+			return err
+		}
+		updates["content"] = enc
+	}
+
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -797,6 +818,9 @@ func scanKnowledgeDocs(rows *sql.Rows) ([]*KnowledgeDocument, error) {
 		var ca, ua string
 		if err := rows.Scan(&d.ID, &d.CategoryID, &d.Title, &d.Content, &ca, &ua); err != nil {
 			return nil, err
+		}
+		if plain, err := DecryptContent(d.Content); err == nil {
+			d.Content = plain
 		}
 		d.CreatedAt, _ = time.Parse(time.RFC3339, ca)
 		d.UpdatedAt, _ = time.Parse(time.RFC3339, ua)

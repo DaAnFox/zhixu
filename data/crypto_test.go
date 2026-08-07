@@ -121,4 +121,34 @@ func TestCrypto(t *testing.T) {
 			t.Fatalf("迁移后解密还原失败: %q %v", pt, err)
 		}
 	})
+
+	t.Run("加密启用时保存与读取往返", func(t *testing.T) {
+		resetCrypto()
+		_ = EnableEncryption("password", "round123")
+		_ = UnlockWithPassword("round123")
+		cat, err := CreateKnowledgeCategory("往返", nil)
+		if err != nil {
+			t.Fatalf("create cat: %v", err)
+		}
+		doc, err := CreateKnowledgeDocument(cat.ID, "往返文档")
+		if err != nil {
+			t.Fatalf("create doc: %v", err)
+		}
+		if err := UpdateKnowledgeDocument(doc.ID, map[string]interface{}{"content": "<p>加密往返内容</p>"}); err != nil {
+			t.Fatalf("update: %v", err)
+		}
+		got, err := GetKnowledgeDocument(doc.ID)
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if got.Content != "<p>加密往返内容</p>" {
+			t.Fatalf("读取应为明文: %q", got.Content)
+		}
+		// 库中为密文
+		var stored string
+		_ = db.QueryRow("SELECT content FROM knowledge_documents WHERE id = ?", doc.ID).Scan(&stored)
+		if !strings.HasPrefix(stored, encPrefix) {
+			t.Fatalf("库中应为密文: %q", stored)
+		}
+	})
 }
