@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import {computed, onMounted, onUnmounted, watch} from 'vue'
+import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {useAppStore} from './stores/app'
 import {useSettingsStore} from './stores/settings'
@@ -7,6 +7,8 @@ import {themeConfig} from './config/antd-theme'
 import {CheckSquareOutlined, EditOutlined, BookOutlined, SettingOutlined} from '@ant-design/icons-vue'
 import {initShortcutManager, registerAction, unregisterAction, setCurrentModule} from './utils/shortcut-manager'
 import * as systemApi from './api/system'
+import * as cryptoApi from './api/crypto'
+import UnlockScreen from './components/UnlockScreen.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -21,12 +23,20 @@ const navItems = [
 ]
 
 const currentNav = computed(() => route.name as string)
+const locked = ref(false)
 
 function navigateTo(key: string) {
   router.push({name: key})
 }
 
 onMounted(async () => {
+  // 检查加密状态:password 模式未解锁时先显示解锁界面
+  try {
+    const s = await cryptoApi.getCryptoStatus()
+    locked.value = s.enabled && !s.unlocked
+  } catch {
+    locked.value = false
+  }
   await settings.load()
   initShortcutManager({
     settings,
@@ -68,6 +78,7 @@ onUnmounted(() => {
 
 <template>
   <a-config-provider :theme="themeConfig">
+  <UnlockScreen v-if="locked" @unlocked="locked = false" />
   <div class="h-screen overflow-hidden">
 
     <!-- 全局导航栏（PRD HTML 结构）：56px 竖栏 + 图标/标签 + 激活指示条 -->

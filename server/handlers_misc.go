@@ -1,6 +1,8 @@
 package server
 
 import (
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 	"zhixu/data"
 )
@@ -30,6 +32,47 @@ func registerMiscRoutes(r *gin.RouterGroup) {
 	r.PUT("/settings/:key", setSetting)
 	r.POST("/window/open", openWindow)
 	r.POST("/window/hotkey", setWindowHotkey)
+}
+
+type cryptoEnableReq struct {
+	Mode     string `json:"mode"`
+	Password string `json:"password"`
+}
+
+func registerCryptoRoutes(r *gin.RouterGroup) {
+	r.GET("/crypto/status", cryptoStatus)
+	r.POST("/crypto/unlock", cryptoUnlock)
+	r.POST("/crypto/enable", cryptoEnable)
+}
+
+func cryptoStatus(c *gin.Context) {
+	OK(c, data.CryptoStatus())
+}
+
+func cryptoUnlock(c *gin.Context) {
+	var req cryptoEnableReq
+	if err := c.ShouldBindJSON(&req); err != nil || req.Password == "" {
+		badRequest(c, "请输入主密码")
+		return
+	}
+	if err := data.UnlockWithPassword(req.Password); err != nil {
+		Fail(c, http.StatusForbidden, "unlock_failed", err.Error())
+		return
+	}
+	OK(c, data.CryptoStatus())
+}
+
+func cryptoEnable(c *gin.Context) {
+	var req cryptoEnableReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		badRequest(c, "请求格式错误")
+		return
+	}
+	if err := data.EnableEncryption(req.Mode, req.Password); err != nil {
+		badRequest(c, err.Error())
+		return
+	}
+	OK(c, data.CryptoStatus())
 }
 
 func getSetting(c *gin.Context) {

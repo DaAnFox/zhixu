@@ -7,9 +7,48 @@ import {setEngineShortcuts} from '../utils/shortcut-manager'
 import ShortcutSetting from '../components/ShortcutSetting.vue'
 import {message} from 'ant-design-vue'
 import * as systemApi from '../api/system'
+import * as cryptoApi from '../api/crypto'
 
 const settings = useSettingsStore()
 const selected = ref<string>('global.shortcut')
+
+// ── 笔记加密设置 ──
+const cryptoStatus = ref<cryptoApi.CryptoStatus | null>(null)
+const showCryptoModal = ref(false)
+const cryptoPw = ref('')
+const cryptoPw2 = ref('')
+const cryptoLoading = ref(false)
+
+async function loadCryptoStatus() {
+  try {
+    cryptoStatus.value = await cryptoApi.getCryptoStatus()
+  } catch {
+    cryptoStatus.value = null
+  }
+}
+
+async function onEnableCrypto() {
+  if (!cryptoPw.value || cryptoPw.value.length < 6) {
+    message.warning('主密码至少 6 位')
+    return
+  }
+  if (cryptoPw.value !== cryptoPw2.value) {
+    message.warning('两次输入的密码不一致')
+    return
+  }
+  cryptoLoading.value = true
+  try {
+    cryptoStatus.value = await cryptoApi.enableEncryption('password', cryptoPw.value)
+    showCryptoModal.value = false
+    cryptoPw.value = ''
+    cryptoPw2.value = ''
+    message.success('加密已启用,重启后需输入主密码解锁')
+  } catch {
+    // 拦截器已提示错误
+  } finally {
+    cryptoLoading.value = false
+  }
+}
 
 /** 导出全部数据：调用后端备份接口并提示结果 */
 async function onExportAll() {
@@ -108,6 +147,7 @@ function onWindowBlur() {
 
 onMounted(() => {
   settings.load()
+  loadCryptoStatus()
   // 恢复引擎快捷键清单
   if (settings.engineShortcuts.length) setEngineShortcuts(settings.engineShortcuts)
   window.addEventListener('blur', onWindowBlur)
@@ -250,6 +290,17 @@ onUnmounted(() => {
               </div>
               <a-button ghost @click="onExportAll">导出全部数据</a-button>
             </div>
+            <div class="setting-row">
+              <div class="setting-row-text">
+                <span class="setting-row-label">笔记加密</span>
+                <span class="setting-row-desc">
+                  {{ cryptoStatus?.enabled ? `已启用（${cryptoStatus.mode === 'password' ? '主密码' : '自动密钥'}）` : '未启用' }}
+                </span>
+              </div>
+              <a-button ghost @click="showCryptoModal = true">
+                {{ cryptoStatus?.enabled ? '管理' : '启用加密' }}
+              </a-button>
+            </div>
           </div>
         </template>
 
@@ -263,6 +314,27 @@ onUnmounted(() => {
         </template>
       </div>
     </main>
+
+    <a-modal
+      v-model:open="showCryptoModal"
+      title="启用笔记加密"
+      width="400px"
+      wrapClassName="zhixu-modal"
+      :footer="null"
+      :maskClosable="true"
+    >
+      <div class="crypto-modal-body">
+        <p class="text-caption" style="margin: 0 0 12px; color: var(--ink-2);">
+          设置主密码后,正文将以 AES-GCM 加密存储,每次启动需输入主密码解锁。
+        </p>
+        <a-input-password v-model:value="cryptoPw" placeholder="主密码（至少 6 位）" style="margin-bottom: 10px;" />
+        <a-input-password v-model:value="cryptoPw2" placeholder="再次输入主密码" style="margin-bottom: 12px;" @pressEnter="onEnableCrypto" />
+        <div class="modal-actions">
+          <a-button @click="showCryptoModal = false">取消</a-button>
+          <a-button type="primary" :loading="cryptoLoading" @click="onEnableCrypto">启用加密</a-button>
+        </div>
+      </div>
+    </a-modal>
   </div>
 </template>
 

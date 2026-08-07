@@ -24,6 +24,7 @@ func NewRouter(assets fs.FS) *gin.Engine {
 	registerKnowledgeRoutes(api)
 	registerMiscRoutes(api)
 	registerFileRoutes(api)
+	registerCryptoRoutes(api)
 
 	if assets != nil {
 		sub := assets
