@@ -25,7 +25,10 @@ const settings = useSettingsStore()
 
 /** 按设置生成隐藏工具栏按钮的 CSS 规则（限定在引擎编辑器容器内） */
 const toolbarHideStyle = computed(() => {
-  const hidden = new Set(settings.listFor('knowledge', 'toolbarHidden'))
+  // 与日志模块一致的默认收纳策略:insertCard/fontsize/moremark 收进"更多"按钮,
+  // 避免工具栏内容过长导致窄窗口下"更多"按钮被挤出可视区
+  const defaultHidden = ['insertCard', 'fontsize', 'moremark']
+  const hidden = new Set([...settings.listFor('knowledge', 'toolbarHidden'), ...defaultHidden])
   const rules = toolbarOptions
     .filter(o => hidden.has(o.name))
     .map(o => `.ne-editor ${o.cssSelector} { display: none !important; }`)
@@ -2586,20 +2589,6 @@ onUnmounted(() => {
 
 .gap-2 {
   gap: 8px;
-}
-
-/* 滚动条 */
-.tree-container::-webkit-scrollbar {
-  width: 6px;
-}
-
-.tree-container::-webkit-scrollbar-thumb {
-  background: var(--color-neutral-300);
-  border-radius: 3px;
-}
-
-.tree-container::-webkit-scrollbar-thumb:hover {
-  background: var(--color-neutral-400);
 }
 
 </style>
