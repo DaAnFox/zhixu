@@ -53,6 +53,22 @@ const categoryTreeData = computed(() => {
   return store.treeData.map(toTree)
 })
 
+/** 当前可见节点扁平列表(用于键盘上下导航) */
+const visibleNodes = computed(() => {
+  const out: any[] = []
+  const walk = (nodes: any[]) => {
+    for (const n of nodes) {
+      out.push(n)
+      if (n.type === 'category' && store.state.expandedIds.has(n.id)) {
+        for (const d of n.docs || []) out.push(d)
+        walk(n.children || [])
+      }
+    }
+  }
+  walk(store.filteredTreeData)
+  return out
+})
+
 function switchBook(book: any) {
   if (book === store.currentBook) return
   commitCurrentEdit()
@@ -77,7 +93,22 @@ function handleGlobalKey(e: KeyboardEvent) {
 }
 
 function handleTreeKeydown(e: KeyboardEvent) {
-  if (e.key === 'Enter') {
+  const nodes = visibleNodes.value
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (nodes.length === 0) return
+    e.preventDefault()
+    const curIdx = nodes.findIndex(n => n.id === store.state.selectedId)
+    let next: any
+    if (curIdx === -1) {
+      next = e.key === 'ArrowDown' ? nodes[0] : nodes[nodes.length - 1]
+    } else if (e.key === 'ArrowDown') {
+      next = nodes[Math.min(curIdx + 1, nodes.length - 1)]
+    } else {
+      next = nodes[Math.max(curIdx - 1, 0)]
+    }
+    store.state.selectedId = next.id
+    document.querySelector(`.tree-row[data-node-id="${next.id}"]`)?.scrollIntoView({block: 'nearest'})
+  } else if (e.key === 'Enter') {
     const el = document.querySelector('.knowledge-sidebar .tree-row [data-node-id]') as HTMLElement | null
     el?.click()
   } else if (e.key === 'Escape') {
