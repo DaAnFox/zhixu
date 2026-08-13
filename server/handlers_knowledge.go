@@ -18,6 +18,9 @@ type knowledgeReq struct {
 	TargetID   string                 `json:"targetId"`
 	Context    string                 `json:"context"`
 	Book       string                 `json:"book"`
+	DocID      string                 `json:"docId"`
+	IDs        []string               `json:"ids"`
+	Archived   *bool                  `json:"archived"`
 }
 
 type reorderReq struct {
@@ -43,6 +46,16 @@ func registerKnowledgeRoutes(r *gin.RouterGroup) {
 	r.GET("/knowledge/documents/:id/backlinks", listBacklinks)
 	r.POST("/backlinks", addBacklink)
 	r.PATCH("/knowledge/tree/order", reorderTree)
+	r.PATCH("/knowledge/items/archive", archiveItems)
+	r.POST("/knowledge/trash/restore", trashRestore)
+	r.DELETE("/knowledge/trash/items", trashPurge)
+	r.DELETE("/knowledge/trash/empty", trashEmpty)
+	r.GET("/knowledge/trash", listTrash)
+	r.GET("/knowledge/archive", listArchive)
+	r.GET("/knowledge/summary", knowledgeSummary)
+	r.GET("/knowledge/quick-access", listQuickAccess)
+	r.POST("/knowledge/quick-access", addQuickAccess)
+	r.DELETE("/knowledge/quick-access/:docId", removeQuickAccess)
 }
 
 func listKnowledgeCategories(c *gin.Context) {
@@ -217,4 +230,189 @@ func addBacklink(c *gin.Context) {
 		return
 	}
 	OK(c, gin.H{"ok": true})
+}
+
+func archiveItems(c *gin.Context) {
+	var req knowledgeReq
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.IDs) == 0 || req.Archived == nil {
+		badRequest(c, "请求格式错误")
+		return
+	}
+	for _, id := range req.IDs {
+		var err error
+		if data.IsKnowledgeCategory(id) {
+			if *req.Archived {
+				err = data.ArchiveKnowledgeCategory(id)
+			} else {
+				err = data.UnarchiveKnowledgeCategory(id)
+			}
+		} else {
+			if *req.Archived {
+				err = data.ArchiveKnowledgeDocument(id)
+			} else {
+				err = data.UnarchiveKnowledgeDocument(id)
+			}
+		}
+		if err != nil {
+			badRequest(c, "归档操作失败: "+err.Error())
+			return
+		}
+	}
+	OK(c, gin.H{"ok": true})
+}
+
+func trashRestore(c *gin.Context) {
+	var req knowledgeReq
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.IDs) == 0 {
+		badRequest(c, "请求格式错误")
+		return
+	}
+	for _, id := range req.IDs {
+		var err error
+		if data.IsKnowledgeCategory(id) {
+			err = data.RestoreKnowledgeCategory(id)
+		} else {
+			err = data.RestoreKnowledgeDocument(id)
+		}
+		if err != nil {
+			badRequest(c, "恢复失败: "+err.Error())
+			return
+		}
+	}
+	OK(c, gin.H{"ok": true})
+}
+
+func trashPurge(c *gin.Context) {
+	var req knowledgeReq
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.IDs) == 0 {
+		badRequest(c, "请求格式错误")
+		return
+	}
+	for _, id := range req.IDs {
+		var err error
+		if data.IsKnowledgeCategory(id) {
+			err = data.PurgeKnowledgeCategory(id)
+		} else {
+			err = data.PurgeKnowledgeDocument(id)
+		}
+		if err != nil {
+			badRequest(c, "彻底删除失败: "+err.Error())
+			return
+		}
+	}
+	OK(c, gin.H{"ok": true})
+}
+
+func trashEmpty(c *gin.Context) {
+	book := c.Query("book")
+	if book == "" {
+		book = "work"
+	}
+	if err := data.EmptyTrash(book); err != nil {
+		internal(c, "清空回收站失败")
+		return
+	}
+	OK(c, gin.H{"ok": true})
+}
+
+func listTrash(c *gin.Context) {
+	listBin(c, true)
+}
+
+func listArchive(c *gin.Context) {
+	listBin(c, false)
+}
+
+func listBin(c *gin.Context, trash bool) {
+	book := c.Query("book")
+	if book == "" {
+		book = "work"
+	}
+	page := parseInt(c.Query("page"), 1)
+	pageSize := parseInt(c.Query("pageSize"), 20)
+	keyword := c.Query("keyword")
+	var items *data.PagedItems
+	var err error
+	if trash {
+		items, err = data.ListTrashItems(book, page, pageSize, keyword)
+	} else {
+		items, err = data.ListArchiveItems(book, page, pageSize, keyword)
+	}
+	if err != nil {
+		internal(c, "查询失败")
+		return
+	}
+	OK(c, items)
+}
+
+func knowledgeSummary(c *gin.Context) {
+	book := c.Query("book")
+	if book == "" {
+		book = "work"
+	}
+	sum, err := data.GetKnowledgeSummary(book)
+	if err != nil {
+		internal(c, "查询统计失败")
+		return
+	}
+	OK(c, sum)
+}
+
+func listQuickAccess(c *gin.Context) {
+	book := c.Query("book")
+	if book == "" {
+		book = "work"
+	}
+	list, err := data.ListQuickAccess(book)
+	if err != nil {
+		internal(c, "查询快捷访问失败")
+		return
+	}
+	OK(c, list)
+}
+
+func addQuickAccess(c *gin.Context) {
+	var req knowledgeReq
+	if err := c.ShouldBindJSON(&req); err != nil || req.DocID == "" {
+		badRequest(c, "请求格式错误")
+		return
+	}
+	book := c.Query("book")
+	if book == "" {
+		book = "work"
+	}
+	if err := data.AddQuickAccess(book, req.DocID); err != nil {
+		badRequest(c, err.Error())
+		return
+	}
+	OK(c, gin.H{"ok": true})
+}
+
+func removeQuickAccess(c *gin.Context) {
+	book := c.Query("book")
+	if book == "" {
+		book = "work"
+	}
+	if err := data.RemoveQuickAccess(book, c.Param("docId")); err != nil {
+		internal(c, "移除快捷访问失败")
+		return
+	}
+	OK(c, gin.H{"ok": true})
+}
+
+func parseInt(s string, def int) int {
+	if s == "" {
+		return def
+	}
+	n := 0
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return def
+		}
+		n = n*10 + int(r-'0')
+	}
+	if n < 1 {
+		return def
+	}
+	return n
 }

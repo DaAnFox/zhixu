@@ -1396,6 +1396,15 @@ func ListQuickAccess(book string) ([]*QuickAccess, error) {
 	return list, rows.Err()
 }
 
+// IsKnowledgeCategory 判断 id 是否为分类节点
+func IsKnowledgeCategory(id string) bool {
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM knowledge_categories WHERE id = ?", id).Scan(&n); err != nil {
+		return false
+	}
+	return n > 0
+}
+
 func scanKnowledgeDocs(rows *sql.Rows) ([]*KnowledgeDocument, error) {
 	list := make([]*KnowledgeDocument, 0)
 	for rows.Next() {
