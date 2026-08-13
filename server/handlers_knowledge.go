@@ -20,6 +20,13 @@ type knowledgeReq struct {
 	Book       string                 `json:"book"`
 }
 
+type reorderReq struct {
+	Book       string   `json:"book"`
+	ParentID   string   `json:"parentId"`
+	CategoryID string   `json:"categoryId"`
+	IDs        []string `json:"ids"`
+}
+
 func registerKnowledgeRoutes(r *gin.RouterGroup) {
 	r.GET("/knowledge/categories", listKnowledgeCategories)
 	r.POST("/knowledge/categories", createKnowledgeCategory)
@@ -35,6 +42,7 @@ func registerKnowledgeRoutes(r *gin.RouterGroup) {
 
 	r.GET("/knowledge/documents/:id/backlinks", listBacklinks)
 	r.POST("/backlinks", addBacklink)
+	r.PATCH("/knowledge/tree/order", reorderTree)
 }
 
 func listKnowledgeCategories(c *gin.Context) {
@@ -83,6 +91,32 @@ func updateKnowledgeCategory(c *gin.Context) {
 	if req.SortOrder != 0 {
 		if err := data.UpdateCategorySortOrder(id, req.SortOrder); err != nil {
 			internal(c, "更新排序失败")
+			return
+		}
+	}
+	if req.ParentID != nil {
+		if err := data.MoveKnowledgeCategory(id, req.ParentID); err != nil {
+			badRequest(c, err.Error())
+			return
+		}
+	}
+	OK(c, gin.H{"ok": true})
+}
+
+func reorderTree(c *gin.Context) {
+	var req reorderReq
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.IDs) == 0 {
+		badRequest(c, "请求格式错误")
+		return
+	}
+	if req.CategoryID != "" {
+		if err := data.ReorderDocuments(req.CategoryID, req.IDs); err != nil {
+			badRequest(c, err.Error())
+			return
+		}
+	} else {
+		if err := data.ReorderTree(req.Book, req.ParentID, req.IDs); err != nil {
+			badRequest(c, err.Error())
 			return
 		}
 	}

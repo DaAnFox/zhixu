@@ -710,15 +710,22 @@ func DeleteKnowledgeCategory(id string) error {
 	return tx.Commit()
 }
 
-// collectDescendantCategoryIDs 递归收集指定分类下的所有后代分类 ID（不含自身）
+// collectDescendantCategoryIDs 递归收集指定分类下的所有后代分类 ID（不含自身）;
+// tx 为 nil 时使用全局 db 连接(只读场景)
 func collectDescendantCategoryIDs(tx *sql.Tx, parentID string) ([]string, error) {
-	var ids []string
-	rows, err := tx.Query("SELECT id FROM knowledge_categories WHERE parent_id = ?", parentID)
+	q := func(query string, args ...interface{}) (*sql.Rows, error) {
+		if tx != nil {
+			return tx.Query(query, args...)
+		}
+		return db.Query(query, args...)
+	}
+	rows, err := q("SELECT id FROM knowledge_categories WHERE parent_id = ?", parentID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
+	var ids []string
 	var subIDs []string
 	for rows.Next() {
 		var subID string
@@ -730,7 +737,6 @@ func collectDescendantCategoryIDs(tx *sql.Tx, parentID string) ([]string, error)
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-
 	for _, subID := range subIDs {
 		ids = append(ids, subID)
 		grandchildren, err := collectDescendantCategoryIDs(tx, subID)
@@ -740,6 +746,113 @@ func collectDescendantCategoryIDs(tx *sql.Tx, parentID string) ([]string, error)
 		ids = append(ids, grandchildren...)
 	}
 	return ids, nil
+}
+
+// ReorderTree 按前端提交的同级分类 id 顺序重写 sort_order(0,1,2...)
+func ReorderTree(book, parentID string, ids []string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin reorder: %w", err)
+	}
+	defer tx.Rollback()
+	for i, id := range ids {
+		var curBook string
+		if err := tx.QueryRow("SELECT book FROM knowledge_categories WHERE id = ?", id).Scan(&curBook); err != nil {
+			return fmt.Errorf("category %s not found: %w", id, err)
+		}
+		if curBook != book {
+			return fmt.Errorf("cross-book reorder not allowed")
+		}
+		if _, err := tx.Exec("UPDATE knowledge_categories SET sort_order = ? WHERE id = ?", i, id); err != nil {
+			return fmt.Errorf("update order %s: %w", id, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// ReorderDocuments 按同级文档 id 顺序重写 sort_order
+func ReorderDocuments(categoryID string, ids []string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin doc reorder: %w", err)
+	}
+	defer tx.Rollback()
+	for i, id := range ids {
+		var curCat string
+		if err := tx.QueryRow("SELECT category_id FROM knowledge_documents WHERE id = ?", id).Scan(&curCat); err != nil {
+			return fmt.Errorf("doc %s not found: %w", id, err)
+		}
+		if curCat != categoryID {
+			return fmt.Errorf("doc not in target category")
+		}
+		if _, err := tx.Exec("UPDATE knowledge_documents SET sort_order = ? WHERE id = ?", i, id); err != nil {
+			return fmt.Errorf("update doc order %s: %w", id, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// MoveKnowledgeCategory 移动分类到新父级(空=根级);校验同账套、防环、层级上限
+func MoveKnowledgeCategory(id string, newParentID *string) error {
+	var curBook string
+	if err := db.QueryRow("SELECT book FROM knowledge_categories WHERE id = ?", id).Scan(&curBook); err != nil {
+		return fmt.Errorf("category not found: %w", err)
+	}
+	var newLevel int
+	if newParentID == nil {
+		newLevel = 1
+	} else {
+		var pb string
+		var pl int
+		if err := db.QueryRow("SELECT book, level FROM knowledge_categories WHERE id = ?", *newParentID).Scan(&pb, &pl); err != nil {
+			return fmt.Errorf("parent not found: %w", err)
+		}
+		if pb != curBook {
+			return fmt.Errorf("cross-book move not allowed")
+		}
+		if *newParentID == id {
+			return fmt.Errorf("cannot move to self")
+		}
+		desc, err := collectDescendantCategoryIDs(nil, id)
+		if err != nil {
+			return err
+		}
+		for _, d := range desc {
+			if d == *newParentID {
+				return fmt.Errorf("cannot move to descendant")
+			}
+		}
+		newLevel = pl + 1
+		if newLevel > 3 {
+			return fmt.Errorf("max level 3 exceeded")
+		}
+	}
+	var oldLevel int
+	if err := db.QueryRow("SELECT level FROM knowledge_categories WHERE id = ?", id).Scan(&oldLevel); err != nil {
+		return err
+	}
+	delta := newLevel - oldLevel
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin move: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("UPDATE knowledge_categories SET parent_id = ?, level = ? WHERE id = ?", newParentID, newLevel, id); err != nil {
+		return fmt.Errorf("move category: %w", err)
+	}
+	if delta != 0 {
+		// 后代整体调整 level:自身已在上一步 SET 为 newLevel,这里只调整后代
+		subIDs, err := collectDescendantCategoryIDs(tx, id)
+		if err != nil {
+			return fmt.Errorf("collect subtree: %w", err)
+		}
+		for _, sid := range subIDs {
+			if _, err := tx.Exec("UPDATE knowledge_categories SET level = level + ? WHERE id = ?", delta, sid); err != nil {
+				return fmt.Errorf("adjust subtree level %s: %w", sid, err)
+			}
+		}
+	}
+	return tx.Commit()
 }
 
 // ── Knowledge Document CRUD ──

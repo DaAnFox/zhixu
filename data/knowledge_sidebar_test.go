@@ -127,6 +127,60 @@ func TestKnowledgeSidebar(t *testing.T) {
 			t.Fatal("expected cross-book move to fail")
 		}
 	})
+
+	t.Run("ReorderAndMove", func(t *testing.T) {
+		if err := InitDBTest(filepath.Join(t.TempDir(), "test.db")); err != nil {
+			t.Fatalf("init test db: %v", err)
+		}
+		t.Cleanup(Close)
+
+		a, err := CreateKnowledgeCategory("甲", nil, "work")
+		if err != nil {
+			t.Fatalf("create a: %v", err)
+		}
+		b, err := CreateKnowledgeCategory("乙", nil, "work")
+		if err != nil {
+			t.Fatalf("create b: %v", err)
+		}
+		c, err := CreateKnowledgeCategory("丙", nil, "work")
+		if err != nil {
+			t.Fatalf("create c: %v", err)
+		}
+		if err := ReorderTree("work", "", []string{c.ID, a.ID, b.ID}); err != nil {
+			t.Fatalf("reorder: %v", err)
+		}
+		list, _ := ListKnowledgeCategories("work")
+		if len(list) != 3 || list[0].ID != c.ID || list[1].ID != a.ID || list[2].ID != b.ID {
+			t.Fatalf("reorder result wrong: %s,%s,%s", list[0].ID, list[1].ID, list[2].ID)
+		}
+		// 移动到自身必须失败
+		if err := MoveKnowledgeCategory(a.ID, &a.ID); err == nil {
+			t.Fatal("expected move to self to fail")
+		}
+		// c 移到 a 下
+		if err := MoveKnowledgeCategory(c.ID, &a.ID); err != nil {
+			t.Fatalf("move c under a: %v", err)
+		}
+		// a 移到其子级 c 下(后代)必须失败
+		if err := MoveKnowledgeCategory(a.ID, &c.ID); err == nil {
+			t.Fatal("expected move to descendant to fail")
+		}
+		// 跨账套移动必须失败
+		life, _ := CreateKnowledgeCategory("生活根", nil, "life")
+		if err := MoveKnowledgeCategory(a.ID, &life.ID); err == nil {
+			t.Fatal("expected cross-book move to fail")
+		}
+		// 移回根级并验证 level 重置
+		if err := MoveKnowledgeCategory(c.ID, nil); err != nil {
+			t.Fatalf("move c to root: %v", err)
+		}
+		list, _ = ListKnowledgeCategories("work")
+		for _, cat := range list {
+			if cat.ID == c.ID && cat.Level != 1 {
+				t.Fatalf("expected c level 1, got %d", cat.Level)
+			}
+		}
+	})
 }
 
 func columnExists(tbl, col string) bool {
