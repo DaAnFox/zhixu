@@ -106,7 +106,7 @@ func TestRegression(t *testing.T) {
 
 	// ═══════════ 步骤三 ═══════════
 	t.Run("步骤三-创建分类和文档+双链", func(t *testing.T) {
-		cat, err := data.CreateKnowledgeCategory("项目复盘", nil)
+		cat, err := data.CreateKnowledgeCategory("项目复盘", nil, "work")
 		if err != nil {
 			t.Fatalf("❌ 创建分类: %v", err)
 		}
@@ -115,7 +115,7 @@ func TestRegression(t *testing.T) {
 		}
 
 		pid := cat.ID
-		subCat, err := data.CreateKnowledgeCategory("测试项目复盘", &pid)
+		subCat, err := data.CreateKnowledgeCategory("测试项目复盘", &pid, "work")
 		if err != nil {
 			t.Fatalf("❌ 创建子分类: %v", err)
 		}
@@ -235,10 +235,10 @@ func TestRegression(t *testing.T) {
 
 	// ═══════════ 边界 ═══════════
 	t.Run("边界-分类不超过3级", func(t *testing.T) {
-		l1, _ := data.CreateKnowledgeCategory("一", nil)
-		l2, _ := data.CreateKnowledgeCategory("二", &l1.ID)
-		l3, _ := data.CreateKnowledgeCategory("三", &l2.ID)
-		_, err := data.CreateKnowledgeCategory("四", &l3.ID)
+		l1, _ := data.CreateKnowledgeCategory("一", nil, "work")
+		l2, _ := data.CreateKnowledgeCategory("二", &l1.ID, "work")
+		l3, _ := data.CreateKnowledgeCategory("三", &l2.ID, "work")
+		_, err := data.CreateKnowledgeCategory("四", &l3.ID, "work")
 		if err == nil {
 			t.Error("❌ 应拦截4级分类")
 		} else {

@@ -82,7 +82,7 @@ func TestCrypto(t *testing.T) {
 		_ = EnableEncryption("password", "migrate123")
 		_ = UnlockWithPassword("migrate123")
 		// 建一条明文文档
-		cat, err := CreateKnowledgeCategory("迁移", nil)
+		cat, err := CreateKnowledgeCategory("迁移", nil, "work")
 		if err != nil {
 			t.Fatalf("create cat: %v", err)
 		}
@@ -126,7 +126,7 @@ func TestCrypto(t *testing.T) {
 		resetCrypto()
 		_ = EnableEncryption("password", "round123")
 		_ = UnlockWithPassword("round123")
-		cat, err := CreateKnowledgeCategory("往返", nil)
+		cat, err := CreateKnowledgeCategory("往返", nil, "work")
 		if err != nil {
 			t.Fatalf("create cat: %v", err)
 		}

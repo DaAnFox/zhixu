@@ -611,15 +611,25 @@ func ListDiaryTags(notebookID string) ([]string, error) {
 
 // ── Knowledge Category CRUD ──
 
-func CreateKnowledgeCategory(name string, parentID *string) (*KnowledgeCategory, error) {
+func CreateKnowledgeCategory(name string, parentID *string, book string) (*KnowledgeCategory, error) {
+	if book == "" {
+		book = "work"
+	}
+	if book != "work" && book != "study" && book != "life" {
+		return nil, fmt.Errorf("invalid book: %s", book)
+	}
 	var level int
 	if parentID == nil {
 		level = 1
 	} else {
 		var parentLevel int
-		err := db.QueryRow("SELECT level FROM knowledge_categories WHERE id = ?", *parentID).Scan(&parentLevel)
+		var parentBook string
+		err := db.QueryRow("SELECT level, book FROM knowledge_categories WHERE id = ?", *parentID).Scan(&parentLevel, &parentBook)
 		if err != nil {
 			return nil, fmt.Errorf("parent not found: %w", err)
+		}
+		if parentBook != book {
+			return nil, fmt.Errorf("cross-book parent not allowed")
 		}
 		level = parentLevel + 1
 		if level > 3 {
@@ -627,19 +637,22 @@ func CreateKnowledgeCategory(name string, parentID *string) (*KnowledgeCategory,
 		}
 	}
 	cat := &KnowledgeCategory{
-		ID:   uuid.New().String(),
-		Name: name, ParentID: parentID, Level: level,
+		ID: uuid.New().String(), Name: name, ParentID: parentID, Level: level,
+		Book: book, SortOrder: 0,
 	}
-	_, err := db.Exec("INSERT INTO knowledge_categories (id, name, parent_id, level, sort_order) VALUES (?, ?, ?, ?, ?)",
-		cat.ID, cat.Name, parentID, level, 0)
+	_, err := db.Exec("INSERT INTO knowledge_categories (id, name, parent_id, level, sort_order, book) VALUES (?, ?, ?, ?, ?, ?)",
+		cat.ID, cat.Name, parentID, level, 0, book)
 	if err != nil {
 		return nil, fmt.Errorf("create category: %w", err)
 	}
 	return cat, nil
 }
 
-func ListKnowledgeCategories() ([]*KnowledgeCategory, error) {
-	rows, err := db.Query("SELECT id, name, parent_id, level, sort_order FROM knowledge_categories ORDER BY sort_order ASC, name ASC")
+func ListKnowledgeCategories(book string) ([]*KnowledgeCategory, error) {
+	if book == "" {
+		book = "work"
+	}
+	rows, err := db.Query("SELECT id, name, parent_id, level, sort_order, book, deleted_at, archived_at FROM knowledge_categories WHERE book = ? AND deleted_at IS NULL AND archived_at IS NULL ORDER BY sort_order ASC, name ASC", book)
 	if err != nil {
 		return nil, err
 	}
@@ -647,11 +660,11 @@ func ListKnowledgeCategories() ([]*KnowledgeCategory, error) {
 	list := make([]*KnowledgeCategory, 0)
 	for rows.Next() {
 		c := &KnowledgeCategory{}
-		var pid *string
-		if err := rows.Scan(&c.ID, &c.Name, &pid, &c.Level, &c.SortOrder); err != nil {
+		var pid, del, arc *string
+		if err := rows.Scan(&c.ID, &c.Name, &pid, &c.Level, &c.SortOrder, &c.Book, &del, &arc); err != nil {
 			return nil, err
 		}
-		c.ParentID = pid
+		c.ParentID, c.DeletedAt, c.ArchivedAt = pid, del, arc
 		list = append(list, c)
 	}
 	return list, nil
@@ -732,13 +745,22 @@ func collectDescendantCategoryIDs(tx *sql.Tx, parentID string) ([]string, error)
 // ── Knowledge Document CRUD ──
 
 func CreateKnowledgeDocument(categoryID, title string) (*KnowledgeDocument, error) {
+	var book string
+	if err := db.QueryRow("SELECT book FROM knowledge_categories WHERE id = ?", categoryID).Scan(&book); err != nil {
+		return nil, fmt.Errorf("category not found: %w", err)
+	}
+	var nextOrder int
+	if err := db.QueryRow("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM knowledge_documents WHERE category_id = ?", categoryID).Scan(&nextOrder); err != nil {
+		return nil, fmt.Errorf("next order: %w", err)
+	}
 	now := time.Now()
 	doc := &KnowledgeDocument{
 		ID: uuid.New().String(), CategoryID: categoryID, Title: title,
 		Content: "", CreatedAt: now, UpdatedAt: now,
+		Book: book, SortOrder: nextOrder,
 	}
-	_, err := db.Exec("INSERT INTO knowledge_documents (id, category_id, title, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-		doc.ID, doc.CategoryID, doc.Title, doc.Content, doc.CreatedAt.Format(time.RFC3339), doc.UpdatedAt.Format(time.RFC3339))
+	_, err := db.Exec("INSERT INTO knowledge_documents (id, category_id, title, content, created_at, updated_at, book, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		doc.ID, doc.CategoryID, doc.Title, doc.Content, doc.CreatedAt.Format(time.RFC3339), doc.UpdatedAt.Format(time.RFC3339), book, nextOrder)
 	if err != nil {
 		return nil, fmt.Errorf("create doc: %w", err)
 	}
@@ -746,7 +768,7 @@ func CreateKnowledgeDocument(categoryID, title string) (*KnowledgeDocument, erro
 }
 
 func ListKnowledgeDocuments(categoryID string) ([]*KnowledgeDocument, error) {
-	rows, err := db.Query("SELECT id, category_id, title, content, created_at, updated_at FROM knowledge_documents WHERE category_id = ? ORDER BY updated_at DESC", categoryID)
+	rows, err := db.Query("SELECT id, category_id, title, content, created_at, updated_at, book, sort_order, deleted_at, archived_at FROM knowledge_documents WHERE category_id = ? AND deleted_at IS NULL AND archived_at IS NULL ORDER BY sort_order ASC, created_at ASC", categoryID)
 	if err != nil {
 		return nil, err
 	}
@@ -754,9 +776,12 @@ func ListKnowledgeDocuments(categoryID string) ([]*KnowledgeDocument, error) {
 	return scanKnowledgeDocs(rows)
 }
 
-func ListAllKnowledgeDocuments() ([]*KnowledgeDocument, error) {
+func ListAllKnowledgeDocuments(book string) ([]*KnowledgeDocument, error) {
+	if book == "" {
+		book = "work"
+	}
 	// 树形视图只需要元数据，不需要 content（可能很大）。用 '' 占位保持字段结构一致。
-	rows, err := db.Query("SELECT id, category_id, title, '' AS content, created_at, updated_at FROM knowledge_documents ORDER BY updated_at DESC")
+	rows, err := db.Query("SELECT id, category_id, title, '' AS content, created_at, updated_at, book, sort_order, deleted_at, archived_at FROM knowledge_documents WHERE book = ? AND deleted_at IS NULL AND archived_at IS NULL ORDER BY sort_order ASC, created_at ASC", book)
 	if err != nil {
 		return nil, err
 	}
@@ -766,7 +791,7 @@ func ListAllKnowledgeDocuments() ([]*KnowledgeDocument, error) {
 
 // GetKnowledgeDocument 按 ID 获取单个文档完整内容（含 content 字段）
 func GetKnowledgeDocument(id string) (*KnowledgeDocument, error) {
-	rows, err := db.Query("SELECT id, category_id, title, content, created_at, updated_at FROM knowledge_documents WHERE id = ?", id)
+	rows, err := db.Query("SELECT id, category_id, title, content, created_at, updated_at, book, sort_order, deleted_at, archived_at FROM knowledge_documents WHERE id = ?", id)
 	if err != nil {
 		return nil, err
 	}
@@ -782,6 +807,20 @@ func GetKnowledgeDocument(id string) (*KnowledgeDocument, error) {
 }
 
 func UpdateKnowledgeDocument(id string, updates map[string]interface{}) error {
+	// 移动到其他分类时校验同账套
+	if cid, ok := updates["categoryId"].(string); ok {
+		var targetBook, curBook string
+		if err := db.QueryRow("SELECT book FROM knowledge_categories WHERE id = ?", cid).Scan(&targetBook); err != nil {
+			return fmt.Errorf("target category not found: %w", err)
+		}
+		if err := db.QueryRow("SELECT book FROM knowledge_documents WHERE id = ?", id).Scan(&curBook); err != nil {
+			return fmt.Errorf("doc not found: %w", err)
+		}
+		if targetBook != curBook {
+			return fmt.Errorf("cross-book move not allowed")
+		}
+	}
+
 	// 正文加密落库(空串/未启用加密时原样返回)
 	var plainContent string
 	if plain, ok := updates["content"].(string); ok {
@@ -856,7 +895,8 @@ func scanKnowledgeDocs(rows *sql.Rows) ([]*KnowledgeDocument, error) {
 	for rows.Next() {
 		d := &KnowledgeDocument{}
 		var ca, ua string
-		if err := rows.Scan(&d.ID, &d.CategoryID, &d.Title, &d.Content, &ca, &ua); err != nil {
+		var del, arc *string
+		if err := rows.Scan(&d.ID, &d.CategoryID, &d.Title, &d.Content, &ca, &ua, &d.Book, &d.SortOrder, &del, &arc); err != nil {
 			return nil, err
 		}
 		if plain, err := DecryptContent(d.Content); err == nil {
@@ -864,6 +904,7 @@ func scanKnowledgeDocs(rows *sql.Rows) ([]*KnowledgeDocument, error) {
 		}
 		d.CreatedAt, _ = time.Parse(time.RFC3339, ca)
 		d.UpdatedAt, _ = time.Parse(time.RFC3339, ua)
+		d.DeletedAt, d.ArchivedAt = del, arc
 		list = append(list, d)
 	}
 	if err := rows.Err(); err != nil {

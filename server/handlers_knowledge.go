@@ -17,6 +17,7 @@ type knowledgeReq struct {
 	SourceID   string                 `json:"sourceId"`
 	TargetID   string                 `json:"targetId"`
 	Context    string                 `json:"context"`
+	Book       string                 `json:"book"`
 }
 
 func registerKnowledgeRoutes(r *gin.RouterGroup) {
@@ -37,7 +38,11 @@ func registerKnowledgeRoutes(r *gin.RouterGroup) {
 }
 
 func listKnowledgeCategories(c *gin.Context) {
-	list, err := data.ListKnowledgeCategories()
+	book := c.Query("book")
+	if book == "" {
+		book = "work"
+	}
+	list, err := data.ListKnowledgeCategories(book)
 	if err != nil {
 		internal(c, "查询分类失败")
 		return
@@ -51,7 +56,10 @@ func createKnowledgeCategory(c *gin.Context) {
 		badRequest(c, "分类名称不能为空")
 		return
 	}
-	cat, err := data.CreateKnowledgeCategory(strings.TrimSpace(req.Name), req.ParentID)
+	if req.Book == "" {
+		req.Book = "work"
+	}
+	cat, err := data.CreateKnowledgeCategory(strings.TrimSpace(req.Name), req.ParentID, req.Book)
 	if err != nil {
 		badRequest(c, err.Error())
 		return
@@ -99,7 +107,11 @@ func listCategoryDocuments(c *gin.Context) {
 }
 
 func listAllDocuments(c *gin.Context) {
-	list, err := data.ListAllKnowledgeDocuments()
+	book := c.Query("book")
+	if book == "" {
+		book = "work"
+	}
+	list, err := data.ListAllKnowledgeDocuments(book)
 	if err != nil {
 		internal(c, "查询文档失败")
 		return
