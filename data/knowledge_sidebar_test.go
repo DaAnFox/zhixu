@@ -224,6 +224,57 @@ func TestKnowledgeSidebar(t *testing.T) {
 			t.Fatalf("expected 1 doc after restore, got %d", len(docs))
 		}
 	})
+
+	t.Run("ArchiveFlow", func(t *testing.T) {
+		if err := InitDBTest(filepath.Join(t.TempDir(), "test.db")); err != nil {
+			t.Fatalf("init test db: %v", err)
+		}
+		t.Cleanup(Close)
+
+		cat, err := CreateKnowledgeCategory("归档组", nil, "work")
+		if err != nil {
+			t.Fatalf("create cat: %v", err)
+		}
+		d1, err := CreateKnowledgeDocument(cat.ID, "归档文")
+		if err != nil {
+			t.Fatalf("create doc: %v", err)
+		}
+		if err := ArchiveKnowledgeCategory(cat.ID); err != nil {
+			t.Fatalf("archive cat: %v", err)
+		}
+		list, _ := ListKnowledgeCategories("work")
+		if len(list) != 0 {
+			t.Fatal("archived category still visible")
+		}
+		docs, _ := ListAllKnowledgeDocuments("work")
+		if len(docs) != 0 {
+			t.Fatal("archived doc still visible")
+		}
+		// TODO(Task8): ListArchiveItems("work",1,20,"") 断言 total==2
+
+		// 归档态文档再删除 → 进入回收站并取消归档
+		if err := SoftDeleteKnowledgeDocument(d1.ID); err != nil {
+			t.Fatalf("soft delete archived doc: %v", err)
+		}
+		// TODO(Task8): archive total==1;trash total==1
+
+		// 取消归档:分类恢复,但已删除的文档仍在回收站(不可见)
+		if err := UnarchiveKnowledgeCategory(cat.ID); err != nil {
+			t.Fatalf("unarchive: %v", err)
+		}
+		docs, _ = ListAllKnowledgeDocuments("work")
+		if len(docs) != 0 {
+			t.Fatalf("expected 0 docs after unarchive (doc in trash), got %d", len(docs))
+		}
+		// 从回收站恢复后才可见
+		if err := RestoreKnowledgeDocument(d1.ID); err != nil {
+			t.Fatalf("restore doc: %v", err)
+		}
+		docs, _ = ListAllKnowledgeDocuments("work")
+		if len(docs) != 1 {
+			t.Fatalf("expected 1 doc after restore, got %d", len(docs))
+		}
+	})
 }
 
 func columnExists(tbl, col string) bool {

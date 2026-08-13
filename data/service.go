@@ -1055,6 +1055,94 @@ func RestoreKnowledgeDocument(id string) error {
 	return err
 }
 
+// ArchiveKnowledgeCategory 归档分类(级联子树);归档态与回收站互斥,清理快捷引用
+func ArchiveKnowledgeCategory(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin archive: %w", err)
+	}
+	defer tx.Rollback()
+	allIDs, err := collectDescendantCategoryIDs(tx, id)
+	if err != nil {
+		return err
+	}
+	allIDs = append([]string{id}, allIDs...)
+	now := time.Now().Format(time.RFC3339)
+	for _, cid := range allIDs {
+		if _, err = tx.Exec("UPDATE knowledge_categories SET archived_at = ?, deleted_at = NULL WHERE id = ?", now, cid); err != nil {
+			return fmt.Errorf("archive category %s: %w", cid, err)
+		}
+		if _, err = tx.Exec("UPDATE knowledge_documents SET archived_at = ?, deleted_at = NULL WHERE category_id = ?", now, cid); err != nil {
+			return fmt.Errorf("archive docs of %s: %w", cid, err)
+		}
+	}
+	var docIDs []string
+	for _, cid := range allIDs {
+		rows, err := tx.Query("SELECT id FROM knowledge_documents WHERE category_id = ?", cid)
+		if err != nil {
+			return fmt.Errorf("collect docs for %s: %w", cid, err)
+		}
+		for rows.Next() {
+			var did string
+			if rows.Scan(&did) == nil {
+				docIDs = append(docIDs, did)
+			}
+		}
+		rows.Close()
+	}
+	for _, did := range docIDs {
+		if _, err = tx.Exec("DELETE FROM knowledge_quick_access WHERE doc_id = ?", did); err != nil {
+			return fmt.Errorf("clean quick access: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+// UnarchiveKnowledgeCategory 取消归档(级联子树)
+func UnarchiveKnowledgeCategory(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin unarchive: %w", err)
+	}
+	defer tx.Rollback()
+	allIDs, err := collectDescendantCategoryIDs(tx, id)
+	if err != nil {
+		return err
+	}
+	allIDs = append([]string{id}, allIDs...)
+	for _, cid := range allIDs {
+		if _, err = tx.Exec("UPDATE knowledge_categories SET archived_at = NULL WHERE id = ?", cid); err != nil {
+			return fmt.Errorf("unarchive category %s: %w", cid, err)
+		}
+		if _, err = tx.Exec("UPDATE knowledge_documents SET archived_at = NULL WHERE category_id = ?", cid); err != nil {
+			return fmt.Errorf("unarchive docs of %s: %w", cid, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// ArchiveKnowledgeDocument 归档单个文档(与回收站互斥,清理快捷引用)
+func ArchiveKnowledgeDocument(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin archive doc: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("UPDATE knowledge_documents SET archived_at = ?, deleted_at = NULL WHERE id = ?", time.Now().Format(time.RFC3339), id); err != nil {
+		return fmt.Errorf("archive doc: %w", err)
+	}
+	if _, err = tx.Exec("DELETE FROM knowledge_quick_access WHERE doc_id = ?", id); err != nil {
+		return fmt.Errorf("clean quick access: %w", err)
+	}
+	return tx.Commit()
+}
+
+// UnarchiveKnowledgeDocument 取消归档单个文档
+func UnarchiveKnowledgeDocument(id string) error {
+	_, err := db.Exec("UPDATE knowledge_documents SET archived_at = NULL WHERE id = ?", id)
+	return err
+}
+
 func scanKnowledgeDocs(rows *sql.Rows) ([]*KnowledgeDocument, error) {
 	list := make([]*KnowledgeDocument, 0)
 	for rows.Next() {
