@@ -196,10 +196,13 @@ func TestKnowledgeSidebar(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create sub: %v", err)
 		}
-		if _, err := CreateKnowledgeDocument(sub.ID, "文档A"); err != nil {
+		d1, err := CreateKnowledgeDocument(sub.ID, "文档A")
+		if err != nil {
 			t.Fatalf("create doc: %v", err)
 		}
-		// TODO(Task9): AddQuickAccess("work", d1.ID) 后断言快捷引用被清理
+		if err := AddQuickAccess("work", d1.ID); err != nil {
+			t.Fatalf("add quick access: %v", err)
+		}
 
 		if err := SoftDeleteKnowledgeCategory(cat.ID); err != nil {
 			t.Fatalf("soft delete cat: %v", err)
@@ -220,6 +223,10 @@ func TestKnowledgeSidebar(t *testing.T) {
 		}
 		if trash.Total != 3 {
 			t.Fatalf("expected 3 trash items (category+sub+doc), got %d", trash.Total)
+		}
+		qa, _ := ListQuickAccess("work")
+		if len(qa) != 0 {
+			t.Fatalf("expected quick access cleaned, got %d", len(qa))
 		}
 
 		if err := RestoreKnowledgeCategory(cat.ID); err != nil {
@@ -382,6 +389,54 @@ func TestKnowledgeSidebar(t *testing.T) {
 		}
 		if sum.TrashCount != 26 {
 			t.Fatalf("expected trash count 26, got %d", sum.TrashCount)
+		}
+	})
+
+	t.Run("QuickAccess", func(t *testing.T) {
+		if err := InitDBTest(filepath.Join(t.TempDir(), "test.db")); err != nil {
+			t.Fatalf("init test db: %v", err)
+		}
+		t.Cleanup(Close)
+
+		cat, err := CreateKnowledgeCategory("快访", nil, "work")
+		if err != nil {
+			t.Fatalf("create cat: %v", err)
+		}
+		d1, err := CreateKnowledgeDocument(cat.ID, "常看文档")
+		if err != nil {
+			t.Fatalf("create d1: %v", err)
+		}
+		if _, err := CreateKnowledgeDocument(cat.ID, "偶尔文档"); err != nil {
+			t.Fatalf("create d2: %v", err)
+		}
+		if err := AddQuickAccess("work", d1.ID); err != nil {
+			t.Fatalf("add: %v", err)
+		}
+		// 重复添加幂等
+		if err := AddQuickAccess("work", d1.ID); err != nil {
+			t.Fatalf("add dup should be idempotent: %v", err)
+		}
+		// 跨账套失败
+		if err := AddQuickAccess("life", d1.ID); err == nil {
+			t.Fatal("expected cross-book quick access to fail")
+		}
+		// 分类不是文档,添加失败
+		if err := AddQuickAccess("work", cat.ID); err == nil {
+			t.Fatal("expected category quick access to fail")
+		}
+		qa, err := ListQuickAccess("work")
+		if err != nil {
+			t.Fatalf("list quick: %v", err)
+		}
+		if len(qa) != 1 || qa[0].DocID != d1.ID || qa[0].DocTitle != "常看文档" {
+			t.Fatalf("quick access wrong: %+v", qa)
+		}
+		if err := RemoveQuickAccess("work", d1.ID); err != nil {
+			t.Fatalf("remove: %v", err)
+		}
+		qa, _ = ListQuickAccess("work")
+		if len(qa) != 0 {
+			t.Fatalf("expected empty after remove, got %d", len(qa))
 		}
 	})
 }

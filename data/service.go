@@ -1346,6 +1346,56 @@ func GetKnowledgeSummary(book string) (*KnowledgeSummary, error) {
 	return s, nil
 }
 
+// AddQuickAccess 添加快捷访问(仅正常状态文档,同账套,幂等)
+func AddQuickAccess(book, docID string) error {
+	var dBook, dTitle string
+	var del, arc *string
+	if err := db.QueryRow("SELECT book, title, deleted_at, archived_at FROM knowledge_documents WHERE id = ?", docID).Scan(&dBook, &dTitle, &del, &arc); err != nil {
+		return fmt.Errorf("doc not found: %w", err)
+	}
+	if dBook != book {
+		return fmt.Errorf("cross-book quick access not allowed")
+	}
+	if del != nil || arc != nil {
+		return fmt.Errorf("doc is in trash or archive")
+	}
+	_, err := db.Exec(
+		`INSERT INTO knowledge_quick_access (id, book, doc_id, sort_order, created_at)
+		 VALUES (?, ?, ?, COALESCE((SELECT MAX(sort_order) FROM knowledge_quick_access WHERE book = ?), -1) + 1, ?)
+		 ON CONFLICT(book, doc_id) DO NOTHING`,
+		uuid.New().String(), book, docID, book, time.Now().Format(time.RFC3339))
+	return err
+}
+
+// RemoveQuickAccess 移除快捷访问
+func RemoveQuickAccess(book, docID string) error {
+	_, err := db.Exec("DELETE FROM knowledge_quick_access WHERE book = ? AND doc_id = ?", book, docID)
+	return err
+}
+
+// ListQuickAccess 快捷访问列表(含文档标题,按添加顺序)
+func ListQuickAccess(book string) ([]*QuickAccess, error) {
+	rows, err := db.Query(`
+		SELECT qa.id, qa.book, qa.doc_id, d.title, qa.sort_order
+		FROM knowledge_quick_access qa
+		JOIN knowledge_documents d ON d.id = qa.doc_id
+		WHERE qa.book = ? AND d.deleted_at IS NULL AND d.archived_at IS NULL
+		ORDER BY qa.sort_order ASC, qa.created_at ASC`, book)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := make([]*QuickAccess, 0)
+	for rows.Next() {
+		q := &QuickAccess{}
+		if err := rows.Scan(&q.ID, &q.Book, &q.DocID, &q.DocTitle, &q.SortOrder); err != nil {
+			return nil, err
+		}
+		list = append(list, q)
+	}
+	return list, rows.Err()
+}
+
 func scanKnowledgeDocs(rows *sql.Rows) ([]*KnowledgeDocument, error) {
 	list := make([]*KnowledgeDocument, 0)
 	for rows.Next() {
