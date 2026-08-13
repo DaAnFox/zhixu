@@ -2,12 +2,15 @@
 // 前置:后端服务已启动(http://127.0.0.1:17321),存在演示数据(至少一个账套有分类/文档)
 import { chromium } from 'playwright'
 
-const BASE = 'http://127.0.0.1:17321'
+const BASE = 'http://127.0.0.1:17321/#/knowledge'
 
 async function main() {
-  const browser = await chromium.launch()
+  const browser = await chromium.launch({
+    executablePath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    headless: true,
+  })
   const page = await browser.newPage({ viewport: { width: 820, height: 600 } })
-  await page.goto(BASE + '/knowledge', { waitUntil: 'networkidle' })
+  await page.goto(BASE, { waitUntil: 'networkidle' })
 
   // 1. 侧栏结构:260px、三账套 Tab、底部入口
   const sidebar = page.locator('.knowledge-sidebar').first()
