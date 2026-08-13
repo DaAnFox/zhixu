@@ -1143,6 +1143,111 @@ func UnarchiveKnowledgeDocument(id string) error {
 	return err
 }
 
+// PurgeKnowledgeCategory 彻底删除分类(物理,级联子树,清理 backlinks/快照/快捷引用)
+func PurgeKnowledgeCategory(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+	allIDs, err := collectDescendantCategoryIDs(tx, id)
+	if err != nil {
+		return fmt.Errorf("collect descendants: %w", err)
+	}
+	allIDs = append([]string{id}, allIDs...)
+	var docIDs []string
+	for _, cid := range allIDs {
+		// 事务内先收集文档 id,提交后再清理检索快照
+		rows, err := tx.Query("SELECT id FROM knowledge_documents WHERE category_id = ?", cid)
+		if err != nil {
+			return fmt.Errorf("collect docs for %s: %w", cid, err)
+		}
+		for rows.Next() {
+			var did string
+			if rows.Scan(&did) == nil {
+				docIDs = append(docIDs, did)
+			}
+		}
+		rows.Close()
+		if _, err = tx.Exec("DELETE FROM backlinks WHERE source_doc_id IN (SELECT id FROM knowledge_documents WHERE category_id = ?) OR target_doc_id IN (SELECT id FROM knowledge_documents WHERE category_id = ?)", cid, cid); err != nil {
+			return fmt.Errorf("delete backlinks for %s: %w", cid, err)
+		}
+		if _, err = tx.Exec("DELETE FROM knowledge_quick_access WHERE doc_id IN (SELECT id FROM knowledge_documents WHERE category_id = ?)", cid); err != nil {
+			return fmt.Errorf("delete quick access for %s: %w", cid, err)
+		}
+		if _, err = tx.Exec("DELETE FROM knowledge_documents WHERE category_id = ?", cid); err != nil {
+			return fmt.Errorf("delete docs for %s: %w", cid, err)
+		}
+		if _, err = tx.Exec("DELETE FROM knowledge_categories WHERE id = ?", cid); err != nil {
+			return fmt.Errorf("delete category %s: %w", cid, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit purge: %w", err)
+	}
+	for _, did := range docIDs {
+		_ = DeleteSnapshot("knowledge", did)
+	}
+	return nil
+}
+
+// PurgeKnowledgeDocument 彻底删除单个文档
+func PurgeKnowledgeDocument(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("DELETE FROM backlinks WHERE source_doc_id = ? OR target_doc_id = ?", id, id); err != nil {
+		return fmt.Errorf("delete backlinks: %w", err)
+	}
+	if _, err = tx.Exec("DELETE FROM knowledge_quick_access WHERE doc_id = ?", id); err != nil {
+		return fmt.Errorf("delete quick access: %w", err)
+	}
+	if _, err = tx.Exec("DELETE FROM knowledge_documents WHERE id = ?", id); err != nil {
+		return fmt.Errorf("delete doc: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit purge doc: %w", err)
+	}
+	_ = DeleteSnapshot("knowledge", id)
+	return nil
+}
+
+// EmptyTrash 清空指定账套回收站(物理删除全部软删节点)
+func EmptyTrash(book string) error {
+	rows, err := db.Query("SELECT id, 'category' FROM knowledge_categories WHERE book = ? AND deleted_at IS NOT NULL UNION ALL SELECT id, 'doc' FROM knowledge_documents WHERE book = ? AND deleted_at IS NOT NULL", book, book)
+	if err != nil {
+		return fmt.Errorf("list trash ids: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	var kinds []string
+	for rows.Next() {
+		var id, kind string
+		if err := rows.Scan(&id, &kind); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+		kinds = append(kinds, kind)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i, id := range ids {
+		if kinds[i] == "category" {
+			if err := PurgeKnowledgeCategory(id); err != nil {
+				return err
+			}
+		} else {
+			if err := PurgeKnowledgeDocument(id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func scanKnowledgeDocs(rows *sql.Rows) ([]*KnowledgeDocument, error) {
 	list := make([]*KnowledgeDocument, 0)
 	for rows.Next() {

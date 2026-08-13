@@ -275,6 +275,50 @@ func TestKnowledgeSidebar(t *testing.T) {
 			t.Fatalf("expected 1 doc after restore, got %d", len(docs))
 		}
 	})
+
+	t.Run("PurgeFlow", func(t *testing.T) {
+		if err := InitDBTest(filepath.Join(t.TempDir(), "test.db")); err != nil {
+			t.Fatalf("init test db: %v", err)
+		}
+		t.Cleanup(Close)
+
+		cat, err := CreateKnowledgeCategory("物理删", nil, "work")
+		if err != nil {
+			t.Fatalf("create cat: %v", err)
+		}
+		d1, err := CreateKnowledgeDocument(cat.ID, "物理文")
+		if err != nil {
+			t.Fatalf("create doc: %v", err)
+		}
+		if err := SoftDeleteKnowledgeCategory(cat.ID); err != nil {
+			t.Fatalf("soft delete: %v", err)
+		}
+		if err := PurgeKnowledgeCategory(cat.ID); err != nil {
+			t.Fatalf("purge cat: %v", err)
+		}
+		if _, err := GetKnowledgeDocument(d1.ID); err == nil {
+			t.Fatal("expected doc gone after purge")
+		}
+
+		// 清空回收站仅影响指定账套
+		other, _ := CreateKnowledgeCategory("他账待删", nil, "life")
+		if err := SoftDeleteKnowledgeCategory(other.ID); err != nil {
+			t.Fatalf("soft delete other: %v", err)
+		}
+		if err := EmptyTrash("work"); err != nil {
+			t.Fatalf("empty work trash: %v", err)
+		}
+		var workCnt, lifeCnt int
+		if err := db.QueryRow("SELECT COUNT(*) FROM knowledge_categories WHERE book = 'work' AND deleted_at IS NOT NULL").Scan(&workCnt); err != nil {
+			t.Fatalf("count work trash: %v", err)
+		}
+		if err := db.QueryRow("SELECT COUNT(*) FROM knowledge_categories WHERE book = 'life' AND deleted_at IS NOT NULL").Scan(&lifeCnt); err != nil {
+			t.Fatalf("count life trash: %v", err)
+		}
+		if workCnt != 0 || lifeCnt != 1 {
+			t.Fatalf("expected work 0 / life 1 trash categories, got %d / %d", workCnt, lifeCnt)
+		}
+	})
 }
 
 func columnExists(tbl, col string) bool {
