@@ -10,3 +10,4 @@ frontend/verify-*.json
 frontend/verify-*.txt
 frontend/*-report.json
 frontend/vite-dev*.log
+.tmp-gocache/

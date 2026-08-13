@@ -49,12 +49,17 @@ export interface Diary {
   updatedAt: string
 }
 
+export type KnowledgeBook = 'work' | 'study' | 'life'
+
 export interface KnowledgeCategory {
   id: string
   name: string
   parentId: string | null
   level: number
   sortOrder: number
+  book: KnowledgeBook
+  deletedAt: string | null
+  archivedAt: string | null
 }
 
 export interface KnowledgeDocument {
@@ -64,6 +69,41 @@ export interface KnowledgeDocument {
   content: string
   createdAt: string
   updatedAt: string
+  book: KnowledgeBook
+  sortOrder: number
+  deletedAt: string | null
+  archivedAt: string | null
+}
+
+export interface QuickAccessItem {
+  id: string
+  book: KnowledgeBook
+  docId: string
+  docTitle: string
+  sortOrder: number
+}
+
+export interface TrashItem {
+  id: string
+  type: 'category' | 'doc'
+  name: string
+  parentId: string | null
+  categoryId: string
+  book: KnowledgeBook
+  deletedAt: string
+  archivedAt: string | null
+}
+
+export interface TrashPage {
+  items: TrashItem[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export interface KnowledgeSummary {
+  trashCount: number
+  archiveCount: number
 }
 
 export interface Backlink {

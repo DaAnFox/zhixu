@@ -60,10 +60,22 @@ vi.mock('../../api/knowledge', () => ({
   GetKnowledgeDocument: vi.fn(),
   CreateKnowledgeCategory: vi.fn(),
   RenameKnowledgeCategory: vi.fn(),
+  MoveKnowledgeCategory: vi.fn(),
   DeleteKnowledgeCategory: vi.fn(),
   CreateKnowledgeDocument: vi.fn(),
   UpdateKnowledgeDocument: vi.fn(),
   DeleteKnowledgeDocument: vi.fn(),
+  ReorderTree: vi.fn(),
+  ArchiveItems: vi.fn(),
+  RestoreTrashItems: vi.fn(),
+  PurgeTrashItems: vi.fn(),
+  EmptyTrash: vi.fn(),
+  ListTrashItems: vi.fn(),
+  ListArchiveItems: vi.fn(),
+  GetKnowledgeSummary: vi.fn(),
+  ListQuickAccess: vi.fn(),
+  AddQuickAccess: vi.fn(),
+  RemoveQuickAccess: vi.fn(),
 }))
 
 vi.mock('../../api/settings', () => ({
@@ -77,23 +89,34 @@ import {
   ListKnowledgeCategories,
   ListAllKnowledgeDocuments,
   GetKnowledgeDocument,
+  GetKnowledgeSummary,
+  ListQuickAccess,
 } from '../../api/knowledge'
 import { GetSetting } from '../../api/settings'
+import type { KnowledgeBook } from '../../types/models'
 
 function makeCat(partial: Record<string, unknown> = {}) {
-  return { id: 'cat1', name: '工作', parentId: null, sortOrder: 1, createdAt: '', updatedAt: '', ...partial }
+  return {
+    id: 'cat1', name: '工作', parentId: null, sortOrder: 1, level: 1,
+    book: 'work', deletedAt: null, archivedAt: null,
+    createdAt: '', updatedAt: '', ...partial,
+  }
 }
 
 function makeDoc(partial: Record<string, unknown> = {}) {
-  return {
+  const doc: Record<string, unknown> = {
     id: 'docA',
     categoryId: 'cat1',
     title: '文档A',
     content: '',
+    book: 'work' as KnowledgeBook,
+    sortOrder: 0,
+    deletedAt: null,
+    archivedAt: null,
     createdAt: '2026-08-01T10:00:00',
     updatedAt: '2026-08-01T10:00:00',
-    ...partial,
   }
+  return {...doc, ...partial}
 }
 
 /** antd 组件桩：仅透传插槽，避免真实渲染 */
@@ -105,16 +128,26 @@ const antdStubs = {
   'a-button': { template: '<button><slot /></button>' },
   'a-modal': { template: '<div><slot /></div>' },
   'a-tree': { template: '<div><slot /></div>' },
+  KnowledgeSidebar: { template: '<div class="stub-sidebar" />' },
+  RecycleArchivePane: { template: '<div class="stub-bin" />' },
 }
 
 /** 预置 store：模拟"切走前已打开文档 A"，模块切回时组件重新挂载 */
 function presetOpenedDoc() {
   const store = useKnowledgeStore()
   store.$patch({
-    documents: [makeDoc()],
+    documentsByBook: {
+      work: [makeDoc()],
+      study: [],
+      life: [],
+    },
     openTabs: [{ docId: 'docA', title: '文档A', modified: false }],
     activeTabId: 'docA',
-    selectedCategoryId: 'cat1',
+    bookState: {
+      work: {selectedId: 'cat1', searchText: '', sortMode: 'default', expandedIds: new Set()},
+      study: {selectedId: null, searchText: '', sortMode: 'default', expandedIds: new Set()},
+      life: {selectedId: null, searchText: '', sortMode: 'default', expandedIds: new Set()},
+    },
   })
 }
 
@@ -126,6 +159,8 @@ beforeEach(() => {
   // 列表接口不返回 content（与后端 ListAllKnowledgeDocuments 行为一致）
   vi.mocked(ListAllKnowledgeDocuments).mockResolvedValue([makeDoc()] as never)
   vi.mocked(GetKnowledgeDocument).mockResolvedValue(makeDoc({ content: '<p>切走前写的内容</p>' }) as never)
+  vi.mocked(GetKnowledgeSummary).mockResolvedValue({trashCount: 0, archiveCount: 0} as never)
+  vi.mocked(ListQuickAccess).mockResolvedValue([] as never)
   vi.mocked(GetSetting).mockResolvedValue(null as never)
 })
 

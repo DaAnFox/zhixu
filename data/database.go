@@ -169,18 +169,61 @@ func migrate() error {
 	}
 
 	// 增量迁移：tasks.assignee（负责人字段, PRD TODO 任务详情）
-	if err := ensureColumn("tasks", "assignee", "TEXT"); err != nil {
+	if _, err := ensureColumn("tasks", "assignee", "TEXT"); err != nil {
+		return err
+	}
+
+	// 增量迁移:知识模块目录栏重构(账套/回收站/归档/排序/快捷访问)
+	for _, cols := range []struct{ tbl, col, ddl string }{
+		{"knowledge_categories", "book", "TEXT NOT NULL DEFAULT 'work'"},
+		{"knowledge_categories", "deleted_at", "TEXT"},
+		{"knowledge_categories", "archived_at", "TEXT"},
+		{"knowledge_documents", "book", "TEXT NOT NULL DEFAULT 'work'"},
+		{"knowledge_documents", "deleted_at", "TEXT"},
+		{"knowledge_documents", "archived_at", "TEXT"},
+		{"knowledge_documents", "sort_order", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		added, err := ensureColumn(cols.tbl, cols.col, cols.ddl)
+		if err != nil {
+			return err
+		}
+		if cols.col == "sort_order" && added {
+			// 存量文档按插入顺序生成连续序号(接近创建顺序)
+			if _, err := db.Exec("UPDATE knowledge_documents SET sort_order = rowid"); err != nil {
+				return fmt.Errorf("backfill sort_order: %w", err)
+			}
+		}
+	}
+
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS knowledge_quick_access (
+			id TEXT PRIMARY KEY,
+			book TEXT NOT NULL,
+			doc_id TEXT NOT NULL REFERENCES knowledge_documents(id),
+			sort_order INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL,
+			UNIQUE(book, doc_id)
+		)`); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_knowledge_categories_book ON knowledge_categories(book, deleted_at)`); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_knowledge_documents_book ON knowledge_documents(book, deleted_at)`); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_quick_access_book ON knowledge_quick_access(book)`); err != nil {
 		return err
 	}
 
 	return nil
 }
 
-// ensureColumn 幂等增量迁移：若表缺少指定列则 ALTER TABLE 添加
-func ensureColumn(tbl, col, ddl string) error {
+// ensureColumn 幂等增量迁移：若表缺少指定列则 ALTER TABLE 添加；返回是否本次新增
+func ensureColumn(tbl, col, ddl string) (bool, error) {
 	rows, err := db.Query("PRAGMA table_info(" + tbl + ")")
 	if err != nil {
-		return fmt.Errorf("ensureColumn pragma %s: %w", tbl, err)
+		return false, fmt.Errorf("ensureColumn pragma %s: %w", tbl, err)
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -189,17 +232,17 @@ func ensureColumn(tbl, col, ddl string) error {
 		var notnull, pk int
 		var dflt sql.NullString
 		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
-			return fmt.Errorf("ensureColumn scan: %w", err)
+			return false, fmt.Errorf("ensureColumn scan: %w", err)
 		}
 		if name == col {
-			return nil
+			return false, nil
 		}
 	}
 	_, err = db.Exec("ALTER TABLE " + tbl + " ADD COLUMN " + col + " " + ddl)
 	if err != nil {
-		return fmt.Errorf("ensureColumn alter %s.%s: %w", tbl, col, err)
+		return false, fmt.Errorf("ensureColumn alter %s.%s: %w", tbl, col, err)
 	}
-	return nil
+	return true, nil
 }
 
 // InitDBTest initializes SQLite in-memory database for testing

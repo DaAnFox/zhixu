@@ -611,15 +611,25 @@ func ListDiaryTags(notebookID string) ([]string, error) {
 
 // ── Knowledge Category CRUD ──
 
-func CreateKnowledgeCategory(name string, parentID *string) (*KnowledgeCategory, error) {
+func CreateKnowledgeCategory(name string, parentID *string, book string) (*KnowledgeCategory, error) {
+	if book == "" {
+		book = "work"
+	}
+	if book != "work" && book != "study" && book != "life" {
+		return nil, fmt.Errorf("invalid book: %s", book)
+	}
 	var level int
 	if parentID == nil {
 		level = 1
 	} else {
 		var parentLevel int
-		err := db.QueryRow("SELECT level FROM knowledge_categories WHERE id = ?", *parentID).Scan(&parentLevel)
+		var parentBook string
+		err := db.QueryRow("SELECT level, book FROM knowledge_categories WHERE id = ?", *parentID).Scan(&parentLevel, &parentBook)
 		if err != nil {
 			return nil, fmt.Errorf("parent not found: %w", err)
+		}
+		if parentBook != book {
+			return nil, fmt.Errorf("cross-book parent not allowed")
 		}
 		level = parentLevel + 1
 		if level > 3 {
@@ -627,19 +637,22 @@ func CreateKnowledgeCategory(name string, parentID *string) (*KnowledgeCategory,
 		}
 	}
 	cat := &KnowledgeCategory{
-		ID:   uuid.New().String(),
-		Name: name, ParentID: parentID, Level: level,
+		ID: uuid.New().String(), Name: name, ParentID: parentID, Level: level,
+		Book: book, SortOrder: 0,
 	}
-	_, err := db.Exec("INSERT INTO knowledge_categories (id, name, parent_id, level, sort_order) VALUES (?, ?, ?, ?, ?)",
-		cat.ID, cat.Name, parentID, level, 0)
+	_, err := db.Exec("INSERT INTO knowledge_categories (id, name, parent_id, level, sort_order, book) VALUES (?, ?, ?, ?, ?, ?)",
+		cat.ID, cat.Name, parentID, level, 0, book)
 	if err != nil {
 		return nil, fmt.Errorf("create category: %w", err)
 	}
 	return cat, nil
 }
 
-func ListKnowledgeCategories() ([]*KnowledgeCategory, error) {
-	rows, err := db.Query("SELECT id, name, parent_id, level, sort_order FROM knowledge_categories ORDER BY sort_order ASC, name ASC")
+func ListKnowledgeCategories(book string) ([]*KnowledgeCategory, error) {
+	if book == "" {
+		book = "work"
+	}
+	rows, err := db.Query("SELECT id, name, parent_id, level, sort_order, book, deleted_at, archived_at FROM knowledge_categories WHERE book = ? AND deleted_at IS NULL AND archived_at IS NULL ORDER BY sort_order ASC, name ASC", book)
 	if err != nil {
 		return nil, err
 	}
@@ -647,11 +660,11 @@ func ListKnowledgeCategories() ([]*KnowledgeCategory, error) {
 	list := make([]*KnowledgeCategory, 0)
 	for rows.Next() {
 		c := &KnowledgeCategory{}
-		var pid *string
-		if err := rows.Scan(&c.ID, &c.Name, &pid, &c.Level, &c.SortOrder); err != nil {
+		var pid, del, arc *string
+		if err := rows.Scan(&c.ID, &c.Name, &pid, &c.Level, &c.SortOrder, &c.Book, &del, &arc); err != nil {
 			return nil, err
 		}
-		c.ParentID = pid
+		c.ParentID, c.DeletedAt, c.ArchivedAt = pid, del, arc
 		list = append(list, c)
 	}
 	return list, nil
@@ -667,7 +680,8 @@ func UpdateCategorySortOrder(id string, sortOrder int) error {
 	return err
 }
 
-func DeleteKnowledgeCategory(id string) error {
+// SoftDeleteKnowledgeCategory 移入回收站(级联子树);同步清理快捷引用
+func SoftDeleteKnowledgeCategory(id string) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -680,32 +694,80 @@ func DeleteKnowledgeCategory(id string) error {
 		return fmt.Errorf("collect descendants: %w", err)
 	}
 	allIDs = append([]string{id}, allIDs...)
-
-	// 用占位符列表批量删除
+	now := time.Now().Format(time.RFC3339)
 	for _, cid := range allIDs {
-		if _, err = tx.Exec("DELETE FROM backlinks WHERE source_doc_id IN (SELECT id FROM knowledge_documents WHERE category_id = ?)", cid); err != nil {
-			return fmt.Errorf("delete backlinks for %s: %w", cid, err)
+		if _, err = tx.Exec("UPDATE knowledge_categories SET deleted_at = ?, archived_at = NULL WHERE id = ?", now, cid); err != nil {
+			return fmt.Errorf("soft delete category %s: %w", cid, err)
 		}
-		if _, err = tx.Exec("DELETE FROM knowledge_documents WHERE category_id = ?", cid); err != nil {
-			return fmt.Errorf("delete docs for %s: %w", cid, err)
-		}
-		if _, err = tx.Exec("DELETE FROM knowledge_categories WHERE id = ?", cid); err != nil {
-			return fmt.Errorf("delete category %s: %w", cid, err)
+		if _, err = tx.Exec("UPDATE knowledge_documents SET deleted_at = ?, archived_at = NULL WHERE category_id = ?", now, cid); err != nil {
+			return fmt.Errorf("soft delete docs of %s: %w", cid, err)
 		}
 	}
-
+	// 清理快捷访问引用(子树下所有文档)
+	var docIDs []string
+	for _, cid := range allIDs {
+		rows, err := tx.Query("SELECT id FROM knowledge_documents WHERE category_id = ?", cid)
+		if err != nil {
+			return fmt.Errorf("collect docs for %s: %w", cid, err)
+		}
+		for rows.Next() {
+			var did string
+			if rows.Scan(&did) == nil {
+				docIDs = append(docIDs, did)
+			}
+		}
+		rows.Close()
+	}
+	for _, did := range docIDs {
+		if _, err = tx.Exec("DELETE FROM knowledge_quick_access WHERE doc_id = ?", did); err != nil {
+			return fmt.Errorf("clean quick access: %w", err)
+		}
+	}
 	return tx.Commit()
 }
 
-// collectDescendantCategoryIDs 递归收集指定分类下的所有后代分类 ID（不含自身）
+// DeleteKnowledgeCategory 移入回收站(软删除,兼容旧调用)
+func DeleteKnowledgeCategory(id string) error { return SoftDeleteKnowledgeCategory(id) }
+
+// RestoreKnowledgeCategory 从回收站恢复(级联子树)
+func RestoreKnowledgeCategory(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin restore: %w", err)
+	}
+	defer tx.Rollback()
+	allIDs, err := collectDescendantCategoryIDs(tx, id)
+	if err != nil {
+		return fmt.Errorf("collect descendants: %w", err)
+	}
+	allIDs = append([]string{id}, allIDs...)
+	for _, cid := range allIDs {
+		if _, err = tx.Exec("UPDATE knowledge_categories SET deleted_at = NULL WHERE id = ?", cid); err != nil {
+			return fmt.Errorf("restore category %s: %w", cid, err)
+		}
+		if _, err = tx.Exec("UPDATE knowledge_documents SET deleted_at = NULL WHERE category_id = ?", cid); err != nil {
+			return fmt.Errorf("restore docs of %s: %w", cid, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// collectDescendantCategoryIDs 递归收集指定分类下的所有后代分类 ID（不含自身）;
+// tx 为 nil 时使用全局 db 连接(只读场景)
 func collectDescendantCategoryIDs(tx *sql.Tx, parentID string) ([]string, error) {
-	var ids []string
-	rows, err := tx.Query("SELECT id FROM knowledge_categories WHERE parent_id = ?", parentID)
+	q := func(query string, args ...interface{}) (*sql.Rows, error) {
+		if tx != nil {
+			return tx.Query(query, args...)
+		}
+		return db.Query(query, args...)
+	}
+	rows, err := q("SELECT id FROM knowledge_categories WHERE parent_id = ?", parentID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
+	var ids []string
 	var subIDs []string
 	for rows.Next() {
 		var subID string
@@ -717,7 +779,6 @@ func collectDescendantCategoryIDs(tx *sql.Tx, parentID string) ([]string, error)
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-
 	for _, subID := range subIDs {
 		ids = append(ids, subID)
 		grandchildren, err := collectDescendantCategoryIDs(tx, subID)
@@ -729,16 +790,132 @@ func collectDescendantCategoryIDs(tx *sql.Tx, parentID string) ([]string, error)
 	return ids, nil
 }
 
+// ReorderTree 按前端提交的同级分类 id 顺序重写 sort_order(0,1,2...)
+func ReorderTree(book, parentID string, ids []string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin reorder: %w", err)
+	}
+	defer tx.Rollback()
+	for i, id := range ids {
+		var curBook string
+		if err := tx.QueryRow("SELECT book FROM knowledge_categories WHERE id = ?", id).Scan(&curBook); err != nil {
+			return fmt.Errorf("category %s not found: %w", id, err)
+		}
+		if curBook != book {
+			return fmt.Errorf("cross-book reorder not allowed")
+		}
+		if _, err := tx.Exec("UPDATE knowledge_categories SET sort_order = ? WHERE id = ?", i, id); err != nil {
+			return fmt.Errorf("update order %s: %w", id, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// ReorderDocuments 按同级文档 id 顺序重写 sort_order
+func ReorderDocuments(categoryID string, ids []string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin doc reorder: %w", err)
+	}
+	defer tx.Rollback()
+	for i, id := range ids {
+		var curCat string
+		if err := tx.QueryRow("SELECT category_id FROM knowledge_documents WHERE id = ?", id).Scan(&curCat); err != nil {
+			return fmt.Errorf("doc %s not found: %w", id, err)
+		}
+		if curCat != categoryID {
+			return fmt.Errorf("doc not in target category")
+		}
+		if _, err := tx.Exec("UPDATE knowledge_documents SET sort_order = ? WHERE id = ?", i, id); err != nil {
+			return fmt.Errorf("update doc order %s: %w", id, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// MoveKnowledgeCategory 移动分类到新父级(空=根级);校验同账套、防环、层级上限
+func MoveKnowledgeCategory(id string, newParentID *string) error {
+	var curBook string
+	if err := db.QueryRow("SELECT book FROM knowledge_categories WHERE id = ?", id).Scan(&curBook); err != nil {
+		return fmt.Errorf("category not found: %w", err)
+	}
+	var newLevel int
+	if newParentID == nil {
+		newLevel = 1
+	} else {
+		var pb string
+		var pl int
+		if err := db.QueryRow("SELECT book, level FROM knowledge_categories WHERE id = ?", *newParentID).Scan(&pb, &pl); err != nil {
+			return fmt.Errorf("parent not found: %w", err)
+		}
+		if pb != curBook {
+			return fmt.Errorf("cross-book move not allowed")
+		}
+		if *newParentID == id {
+			return fmt.Errorf("cannot move to self")
+		}
+		desc, err := collectDescendantCategoryIDs(nil, id)
+		if err != nil {
+			return err
+		}
+		for _, d := range desc {
+			if d == *newParentID {
+				return fmt.Errorf("cannot move to descendant")
+			}
+		}
+		newLevel = pl + 1
+		if newLevel > 3 {
+			return fmt.Errorf("max level 3 exceeded")
+		}
+	}
+	var oldLevel int
+	if err := db.QueryRow("SELECT level FROM knowledge_categories WHERE id = ?", id).Scan(&oldLevel); err != nil {
+		return err
+	}
+	delta := newLevel - oldLevel
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin move: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("UPDATE knowledge_categories SET parent_id = ?, level = ? WHERE id = ?", newParentID, newLevel, id); err != nil {
+		return fmt.Errorf("move category: %w", err)
+	}
+	if delta != 0 {
+		// 后代整体调整 level:自身已在上一步 SET 为 newLevel,这里只调整后代
+		subIDs, err := collectDescendantCategoryIDs(tx, id)
+		if err != nil {
+			return fmt.Errorf("collect subtree: %w", err)
+		}
+		for _, sid := range subIDs {
+			if _, err := tx.Exec("UPDATE knowledge_categories SET level = level + ? WHERE id = ?", delta, sid); err != nil {
+				return fmt.Errorf("adjust subtree level %s: %w", sid, err)
+			}
+		}
+	}
+	return tx.Commit()
+}
+
 // ── Knowledge Document CRUD ──
 
 func CreateKnowledgeDocument(categoryID, title string) (*KnowledgeDocument, error) {
+	var book string
+	if err := db.QueryRow("SELECT book FROM knowledge_categories WHERE id = ?", categoryID).Scan(&book); err != nil {
+		return nil, fmt.Errorf("category not found: %w", err)
+	}
+	var nextOrder int
+	if err := db.QueryRow("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM knowledge_documents WHERE category_id = ?", categoryID).Scan(&nextOrder); err != nil {
+		return nil, fmt.Errorf("next order: %w", err)
+	}
 	now := time.Now()
 	doc := &KnowledgeDocument{
 		ID: uuid.New().String(), CategoryID: categoryID, Title: title,
 		Content: "", CreatedAt: now, UpdatedAt: now,
+		Book: book, SortOrder: nextOrder,
 	}
-	_, err := db.Exec("INSERT INTO knowledge_documents (id, category_id, title, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-		doc.ID, doc.CategoryID, doc.Title, doc.Content, doc.CreatedAt.Format(time.RFC3339), doc.UpdatedAt.Format(time.RFC3339))
+	_, err := db.Exec("INSERT INTO knowledge_documents (id, category_id, title, content, created_at, updated_at, book, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		doc.ID, doc.CategoryID, doc.Title, doc.Content, doc.CreatedAt.Format(time.RFC3339), doc.UpdatedAt.Format(time.RFC3339), book, nextOrder)
 	if err != nil {
 		return nil, fmt.Errorf("create doc: %w", err)
 	}
@@ -746,7 +923,7 @@ func CreateKnowledgeDocument(categoryID, title string) (*KnowledgeDocument, erro
 }
 
 func ListKnowledgeDocuments(categoryID string) ([]*KnowledgeDocument, error) {
-	rows, err := db.Query("SELECT id, category_id, title, content, created_at, updated_at FROM knowledge_documents WHERE category_id = ? ORDER BY updated_at DESC", categoryID)
+	rows, err := db.Query("SELECT id, category_id, title, content, created_at, updated_at, book, sort_order, deleted_at, archived_at FROM knowledge_documents WHERE category_id = ? AND deleted_at IS NULL AND archived_at IS NULL ORDER BY sort_order ASC, created_at ASC", categoryID)
 	if err != nil {
 		return nil, err
 	}
@@ -754,9 +931,12 @@ func ListKnowledgeDocuments(categoryID string) ([]*KnowledgeDocument, error) {
 	return scanKnowledgeDocs(rows)
 }
 
-func ListAllKnowledgeDocuments() ([]*KnowledgeDocument, error) {
+func ListAllKnowledgeDocuments(book string) ([]*KnowledgeDocument, error) {
+	if book == "" {
+		book = "work"
+	}
 	// 树形视图只需要元数据，不需要 content（可能很大）。用 '' 占位保持字段结构一致。
-	rows, err := db.Query("SELECT id, category_id, title, '' AS content, created_at, updated_at FROM knowledge_documents ORDER BY updated_at DESC")
+	rows, err := db.Query("SELECT id, category_id, title, '' AS content, created_at, updated_at, book, sort_order, deleted_at, archived_at FROM knowledge_documents WHERE book = ? AND deleted_at IS NULL AND archived_at IS NULL ORDER BY sort_order ASC, created_at ASC", book)
 	if err != nil {
 		return nil, err
 	}
@@ -766,7 +946,7 @@ func ListAllKnowledgeDocuments() ([]*KnowledgeDocument, error) {
 
 // GetKnowledgeDocument 按 ID 获取单个文档完整内容（含 content 字段）
 func GetKnowledgeDocument(id string) (*KnowledgeDocument, error) {
-	rows, err := db.Query("SELECT id, category_id, title, content, created_at, updated_at FROM knowledge_documents WHERE id = ?", id)
+	rows, err := db.Query("SELECT id, category_id, title, content, created_at, updated_at, book, sort_order, deleted_at, archived_at FROM knowledge_documents WHERE id = ?", id)
 	if err != nil {
 		return nil, err
 	}
@@ -782,6 +962,20 @@ func GetKnowledgeDocument(id string) (*KnowledgeDocument, error) {
 }
 
 func UpdateKnowledgeDocument(id string, updates map[string]interface{}) error {
+	// 移动到其他分类时校验同账套
+	if cid, ok := updates["categoryId"].(string); ok {
+		var targetBook, curBook string
+		if err := db.QueryRow("SELECT book FROM knowledge_categories WHERE id = ?", cid).Scan(&targetBook); err != nil {
+			return fmt.Errorf("target category not found: %w", err)
+		}
+		if err := db.QueryRow("SELECT book FROM knowledge_documents WHERE id = ?", id).Scan(&curBook); err != nil {
+			return fmt.Errorf("doc not found: %w", err)
+		}
+		if targetBook != curBook {
+			return fmt.Errorf("cross-book move not allowed")
+		}
+	}
+
 	// 正文加密落库(空串/未启用加密时原样返回)
 	var plainContent string
 	if plain, ok := updates["content"].(string); ok {
@@ -831,24 +1025,384 @@ func UpdateKnowledgeDocument(id string, updates map[string]interface{}) error {
 	return nil
 }
 
-func DeleteKnowledgeDocument(id string) error {
+// SoftDeleteKnowledgeDocument 移入回收站;同步清理快捷引用
+func SoftDeleteKnowledgeDocument(id string) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback()
 
+	now := time.Now().Format(time.RFC3339)
+	if _, err = tx.Exec("UPDATE knowledge_documents SET deleted_at = ?, archived_at = NULL WHERE id = ?", now, id); err != nil {
+		return fmt.Errorf("soft delete doc: %w", err)
+	}
+	if _, err = tx.Exec("DELETE FROM knowledge_quick_access WHERE doc_id = ?", id); err != nil {
+		return fmt.Errorf("clean quick access: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete doc: %w", err)
+	}
+	return nil
+}
+
+// DeleteKnowledgeDocument 移入回收站(软删除,兼容旧调用)
+func DeleteKnowledgeDocument(id string) error { return SoftDeleteKnowledgeDocument(id) }
+
+// RestoreKnowledgeDocument 从回收站恢复单个文档
+func RestoreKnowledgeDocument(id string) error {
+	_, err := db.Exec("UPDATE knowledge_documents SET deleted_at = NULL WHERE id = ?", id)
+	return err
+}
+
+// ArchiveKnowledgeCategory 归档分类(级联子树);归档态与回收站互斥,清理快捷引用
+func ArchiveKnowledgeCategory(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin archive: %w", err)
+	}
+	defer tx.Rollback()
+	allIDs, err := collectDescendantCategoryIDs(tx, id)
+	if err != nil {
+		return err
+	}
+	allIDs = append([]string{id}, allIDs...)
+	now := time.Now().Format(time.RFC3339)
+	for _, cid := range allIDs {
+		if _, err = tx.Exec("UPDATE knowledge_categories SET archived_at = ?, deleted_at = NULL WHERE id = ?", now, cid); err != nil {
+			return fmt.Errorf("archive category %s: %w", cid, err)
+		}
+		if _, err = tx.Exec("UPDATE knowledge_documents SET archived_at = ?, deleted_at = NULL WHERE category_id = ?", now, cid); err != nil {
+			return fmt.Errorf("archive docs of %s: %w", cid, err)
+		}
+	}
+	var docIDs []string
+	for _, cid := range allIDs {
+		rows, err := tx.Query("SELECT id FROM knowledge_documents WHERE category_id = ?", cid)
+		if err != nil {
+			return fmt.Errorf("collect docs for %s: %w", cid, err)
+		}
+		for rows.Next() {
+			var did string
+			if rows.Scan(&did) == nil {
+				docIDs = append(docIDs, did)
+			}
+		}
+		rows.Close()
+	}
+	for _, did := range docIDs {
+		if _, err = tx.Exec("DELETE FROM knowledge_quick_access WHERE doc_id = ?", did); err != nil {
+			return fmt.Errorf("clean quick access: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+// UnarchiveKnowledgeCategory 取消归档(级联子树)
+func UnarchiveKnowledgeCategory(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin unarchive: %w", err)
+	}
+	defer tx.Rollback()
+	allIDs, err := collectDescendantCategoryIDs(tx, id)
+	if err != nil {
+		return err
+	}
+	allIDs = append([]string{id}, allIDs...)
+	for _, cid := range allIDs {
+		if _, err = tx.Exec("UPDATE knowledge_categories SET archived_at = NULL WHERE id = ?", cid); err != nil {
+			return fmt.Errorf("unarchive category %s: %w", cid, err)
+		}
+		if _, err = tx.Exec("UPDATE knowledge_documents SET archived_at = NULL WHERE category_id = ?", cid); err != nil {
+			return fmt.Errorf("unarchive docs of %s: %w", cid, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// ArchiveKnowledgeDocument 归档单个文档(与回收站互斥,清理快捷引用)
+func ArchiveKnowledgeDocument(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin archive doc: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("UPDATE knowledge_documents SET archived_at = ?, deleted_at = NULL WHERE id = ?", time.Now().Format(time.RFC3339), id); err != nil {
+		return fmt.Errorf("archive doc: %w", err)
+	}
+	if _, err = tx.Exec("DELETE FROM knowledge_quick_access WHERE doc_id = ?", id); err != nil {
+		return fmt.Errorf("clean quick access: %w", err)
+	}
+	return tx.Commit()
+}
+
+// UnarchiveKnowledgeDocument 取消归档单个文档
+func UnarchiveKnowledgeDocument(id string) error {
+	_, err := db.Exec("UPDATE knowledge_documents SET archived_at = NULL WHERE id = ?", id)
+	return err
+}
+
+// PurgeKnowledgeCategory 彻底删除分类(物理,级联子树,清理 backlinks/快照/快捷引用)
+func PurgeKnowledgeCategory(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+	allIDs, err := collectDescendantCategoryIDs(tx, id)
+	if err != nil {
+		return fmt.Errorf("collect descendants: %w", err)
+	}
+	allIDs = append([]string{id}, allIDs...)
+	var docIDs []string
+	for _, cid := range allIDs {
+		// 事务内先收集文档 id,提交后再清理检索快照
+		rows, err := tx.Query("SELECT id FROM knowledge_documents WHERE category_id = ?", cid)
+		if err != nil {
+			return fmt.Errorf("collect docs for %s: %w", cid, err)
+		}
+		for rows.Next() {
+			var did string
+			if rows.Scan(&did) == nil {
+				docIDs = append(docIDs, did)
+			}
+		}
+		rows.Close()
+		if _, err = tx.Exec("DELETE FROM backlinks WHERE source_doc_id IN (SELECT id FROM knowledge_documents WHERE category_id = ?) OR target_doc_id IN (SELECT id FROM knowledge_documents WHERE category_id = ?)", cid, cid); err != nil {
+			return fmt.Errorf("delete backlinks for %s: %w", cid, err)
+		}
+		if _, err = tx.Exec("DELETE FROM knowledge_quick_access WHERE doc_id IN (SELECT id FROM knowledge_documents WHERE category_id = ?)", cid); err != nil {
+			return fmt.Errorf("delete quick access for %s: %w", cid, err)
+		}
+		if _, err = tx.Exec("DELETE FROM knowledge_documents WHERE category_id = ?", cid); err != nil {
+			return fmt.Errorf("delete docs for %s: %w", cid, err)
+		}
+		if _, err = tx.Exec("DELETE FROM knowledge_categories WHERE id = ?", cid); err != nil {
+			return fmt.Errorf("delete category %s: %w", cid, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit purge: %w", err)
+	}
+	for _, did := range docIDs {
+		_ = DeleteSnapshot("knowledge", did)
+	}
+	return nil
+}
+
+// PurgeKnowledgeDocument 彻底删除单个文档
+func PurgeKnowledgeDocument(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
 	if _, err = tx.Exec("DELETE FROM backlinks WHERE source_doc_id = ? OR target_doc_id = ?", id, id); err != nil {
 		return fmt.Errorf("delete backlinks: %w", err)
+	}
+	if _, err = tx.Exec("DELETE FROM knowledge_quick_access WHERE doc_id = ?", id); err != nil {
+		return fmt.Errorf("delete quick access: %w", err)
 	}
 	if _, err = tx.Exec("DELETE FROM knowledge_documents WHERE id = ?", id); err != nil {
 		return fmt.Errorf("delete doc: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit delete doc: %w", err)
+		return fmt.Errorf("commit purge doc: %w", err)
 	}
 	_ = DeleteSnapshot("knowledge", id)
 	return nil
+}
+
+// EmptyTrash 清空指定账套回收站(物理删除全部软删节点)
+func EmptyTrash(book string) error {
+	rows, err := db.Query("SELECT id, 'category' FROM knowledge_categories WHERE book = ? AND deleted_at IS NOT NULL UNION ALL SELECT id, 'doc' FROM knowledge_documents WHERE book = ? AND deleted_at IS NOT NULL", book, book)
+	if err != nil {
+		return fmt.Errorf("list trash ids: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	var kinds []string
+	for rows.Next() {
+		var id, kind string
+		if err := rows.Scan(&id, &kind); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+		kinds = append(kinds, kind)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i, id := range ids {
+		if kinds[i] == "category" {
+			if err := PurgeKnowledgeCategory(id); err != nil {
+				return err
+			}
+		} else {
+			if err := PurgeKnowledgeDocument(id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ListTrashItems 回收站分页列表(分类+文档混排,名称模糊搜索)
+func ListTrashItems(book string, page, pageSize int, keyword string) (*PagedItems, error) {
+	return listBinItems(book, page, pageSize, keyword, true)
+}
+
+// ListArchiveItems 已归档分页列表
+func ListArchiveItems(book string, page, pageSize int, keyword string) (*PagedItems, error) {
+	return listBinItems(book, page, pageSize, keyword, false)
+}
+
+func listBinItems(book string, page, pageSize int, keyword string, trash bool) (*PagedItems, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	stateCol := "archived_at"
+	if trash {
+		stateCol = "deleted_at"
+	}
+	catWhere := "book = ? AND " + stateCol + " IS NOT NULL"
+	docWhere := "book = ? AND " + stateCol + " IS NOT NULL"
+	args := []interface{}{book}
+	if keyword != "" {
+		catWhere += " AND name LIKE ?"
+		docWhere += " AND title LIKE ?"
+		args = append(args, "%"+keyword+"%")
+	}
+
+	countArgs := append([]interface{}{}, args...)
+	countSQL := "SELECT (SELECT COUNT(*) FROM knowledge_categories WHERE " + catWhere + ") + (SELECT COUNT(*) FROM knowledge_documents WHERE " + docWhere + ")"
+	var total int
+	if err := db.QueryRow(countSQL, append(countArgs, countArgs...)...).Scan(&total); err != nil {
+		return nil, fmt.Errorf("count items: %w", err)
+	}
+
+	listSQL := `
+		SELECT id, 'category' AS type, name, parent_id, '' AS category_id, book, COALESCE(deleted_at,'') AS deleted_at, archived_at
+		FROM knowledge_categories WHERE ` + catWhere + `
+		UNION ALL
+		SELECT id, 'doc' AS type, title, NULL, category_id, book, COALESCE(deleted_at,'') AS deleted_at, archived_at
+		FROM knowledge_documents WHERE ` + docWhere + `
+		ORDER BY deleted_at DESC
+		LIMIT ? OFFSET ?`
+	listArgs := append([]interface{}{}, args...)
+	listArgs = append(listArgs, args...)
+	listArgs = append(listArgs, pageSize, (page-1)*pageSize)
+	rows, err := db.Query(listSQL, listArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("list items: %w", err)
+	}
+	defer rows.Close()
+	items := make([]*TrashItem, 0)
+	for rows.Next() {
+		it := &TrashItem{}
+		var pid, cid *string
+		var arc *string
+		if err := rows.Scan(&it.ID, &it.Type, &it.Name, &pid, &cid, &it.Book, &it.DeletedAt, &arc); err != nil {
+			return nil, err
+		}
+		it.ParentID, it.CategoryID, it.ArchivedAt = pid, stringFromPtr(cid), arc
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return &PagedItems{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+func stringFromPtr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// GetKnowledgeSummary 回收站/归档数量(底部徽标)
+func GetKnowledgeSummary(book string) (*KnowledgeSummary, error) {
+	s := &KnowledgeSummary{}
+	var cats, docs int
+	if err := db.QueryRow("SELECT COUNT(*) FROM knowledge_categories WHERE book = ? AND deleted_at IS NOT NULL", book).Scan(&cats); err != nil {
+		return nil, err
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM knowledge_documents WHERE book = ? AND deleted_at IS NOT NULL", book).Scan(&docs); err != nil {
+		return nil, err
+	}
+	s.TrashCount = cats + docs
+	if err := db.QueryRow("SELECT COUNT(*) FROM knowledge_categories WHERE book = ? AND archived_at IS NOT NULL", book).Scan(&cats); err != nil {
+		return nil, err
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM knowledge_documents WHERE book = ? AND archived_at IS NOT NULL", book).Scan(&docs); err != nil {
+		return nil, err
+	}
+	s.ArchiveCount = cats + docs
+	return s, nil
+}
+
+// AddQuickAccess 添加快捷访问(仅正常状态文档,同账套,幂等)
+func AddQuickAccess(book, docID string) error {
+	var dBook, dTitle string
+	var del, arc *string
+	if err := db.QueryRow("SELECT book, title, deleted_at, archived_at FROM knowledge_documents WHERE id = ?", docID).Scan(&dBook, &dTitle, &del, &arc); err != nil {
+		return fmt.Errorf("doc not found: %w", err)
+	}
+	if dBook != book {
+		return fmt.Errorf("cross-book quick access not allowed")
+	}
+	if del != nil || arc != nil {
+		return fmt.Errorf("doc is in trash or archive")
+	}
+	_, err := db.Exec(
+		`INSERT INTO knowledge_quick_access (id, book, doc_id, sort_order, created_at)
+		 VALUES (?, ?, ?, COALESCE((SELECT MAX(sort_order) FROM knowledge_quick_access WHERE book = ?), -1) + 1, ?)
+		 ON CONFLICT(book, doc_id) DO NOTHING`,
+		uuid.New().String(), book, docID, book, time.Now().Format(time.RFC3339))
+	return err
+}
+
+// RemoveQuickAccess 移除快捷访问
+func RemoveQuickAccess(book, docID string) error {
+	_, err := db.Exec("DELETE FROM knowledge_quick_access WHERE book = ? AND doc_id = ?", book, docID)
+	return err
+}
+
+// ListQuickAccess 快捷访问列表(含文档标题,按添加顺序)
+func ListQuickAccess(book string) ([]*QuickAccess, error) {
+	rows, err := db.Query(`
+		SELECT qa.id, qa.book, qa.doc_id, d.title, qa.sort_order
+		FROM knowledge_quick_access qa
+		JOIN knowledge_documents d ON d.id = qa.doc_id
+		WHERE qa.book = ? AND d.deleted_at IS NULL AND d.archived_at IS NULL
+		ORDER BY qa.sort_order ASC, qa.created_at ASC`, book)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := make([]*QuickAccess, 0)
+	for rows.Next() {
+		q := &QuickAccess{}
+		if err := rows.Scan(&q.ID, &q.Book, &q.DocID, &q.DocTitle, &q.SortOrder); err != nil {
+			return nil, err
+		}
+		list = append(list, q)
+	}
+	return list, rows.Err()
+}
+
+// IsKnowledgeCategory 判断 id 是否为分类节点
+func IsKnowledgeCategory(id string) bool {
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM knowledge_categories WHERE id = ?", id).Scan(&n); err != nil {
+		return false
+	}
+	return n > 0
 }
 
 func scanKnowledgeDocs(rows *sql.Rows) ([]*KnowledgeDocument, error) {
@@ -856,7 +1410,8 @@ func scanKnowledgeDocs(rows *sql.Rows) ([]*KnowledgeDocument, error) {
 	for rows.Next() {
 		d := &KnowledgeDocument{}
 		var ca, ua string
-		if err := rows.Scan(&d.ID, &d.CategoryID, &d.Title, &d.Content, &ca, &ua); err != nil {
+		var del, arc *string
+		if err := rows.Scan(&d.ID, &d.CategoryID, &d.Title, &d.Content, &ca, &ua, &d.Book, &d.SortOrder, &del, &arc); err != nil {
 			return nil, err
 		}
 		if plain, err := DecryptContent(d.Content); err == nil {
@@ -864,6 +1419,7 @@ func scanKnowledgeDocs(rows *sql.Rows) ([]*KnowledgeDocument, error) {
 		}
 		d.CreatedAt, _ = time.Parse(time.RFC3339, ca)
 		d.UpdatedAt, _ = time.Parse(time.RFC3339, ua)
+		d.DeletedAt, d.ArchivedAt = del, arc
 		list = append(list, d)
 	}
 	if err := rows.Err(); err != nil {

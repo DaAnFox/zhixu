@@ -6,28 +6,31 @@ import {
   GetKnowledgeDocument,
   CreateKnowledgeCategory,
   RenameKnowledgeCategory,
-  DeleteKnowledgeCategory,
+  MoveKnowledgeCategory,
   CreateKnowledgeDocument,
   UpdateKnowledgeDocument,
+  DeleteKnowledgeCategory,
   DeleteKnowledgeDocument,
+  ReorderTree,
+  ArchiveItems,
+  RestoreTrashItems,
+  PurgeTrashItems,
+  EmptyTrash,
+  ListTrashItems,
+  ListArchiveItems,
+  GetKnowledgeSummary,
+  ListQuickAccess,
+  AddQuickAccess,
+  RemoveQuickAccess,
 } from '../api/knowledge'
-
-export interface Category {
-  id: string
-  name: string
-  parentId: string | null
-  level: number
-  sortOrder: number
-}
-
-export interface KnowledgeDoc {
-  id: string
-  categoryId: string
-  title: string
-  content: string
-  createdAt: string
-  updatedAt: string
-}
+import type {
+  KnowledgeCategory,
+  KnowledgeDocument,
+  KnowledgeBook,
+  QuickAccessItem,
+  TrashItem,
+  KnowledgeSummary,
+} from '../types/models'
 
 export interface TabItem {
   docId: string
@@ -35,24 +38,58 @@ export interface TabItem {
   modified: boolean
 }
 
+export interface BookState {
+  selectedId: string | null
+  searchText: string
+  sortMode: 'default' | 'name'
+  expandedIds: Set<string>
+}
+
+export const BOOKS: { key: KnowledgeBook; label: string }[] = [
+  { key: 'work', label: '工作' },
+  { key: 'study', label: '学习' },
+  { key: 'life', label: '生活' },
+]
+
+function emptyBookState(): BookState {
+  return { selectedId: null, searchText: '', sortMode: 'default', expandedIds: new Set() }
+}
+
 export const useKnowledgeStore = defineStore('knowledge', () => {
-  const categories = ref<Category[]>([])
-  const documents = ref<KnowledgeDoc[]>([])
+  const currentBook = ref<KnowledgeBook>('work')
+  const categoriesByBook = ref<Record<KnowledgeBook, KnowledgeCategory[]>>({work: [], study: [], life: []})
+  const documentsByBook = ref<Record<KnowledgeBook, KnowledgeDocument[]>>({work: [], study: [], life: []})
   const openTabs = ref<TabItem[]>([])
   const activeTabId = ref<string | null>(null)
-  const selectedCategoryId = ref<string | null>(null)
   const loading = ref(false)
+
+  const bookState = ref<Record<KnowledgeBook, BookState>>({
+    work: emptyBookState(),
+    study: emptyBookState(),
+    life: emptyBookState(),
+  })
+  const editingId = ref<string | null>(null)
+  const draggingId = ref<string | null>(null)
+  const draftIds = ref<Set<string>>(new Set())
+
+  const quickByBook = ref<Record<KnowledgeBook, QuickAccessItem[]>>({work: [], study: [], life: []})
+  const summary = ref<KnowledgeSummary>({trashCount: 0, archiveCount: 0})
+
+  const trashList = ref<TrashItem[]>([])
+  const archiveList = ref<TrashItem[]>([])
+  const trashTotal = ref(0)
+  const archiveTotal = ref(0)
+
+  const categories = computed(() => categoriesByBook.value[currentBook.value])
+  const documents = computed(() => documentsByBook.value[currentBook.value])
+  const state = computed(() => bookState.value[currentBook.value])
 
   const treeData = computed(() => {
     const map = new Map<string, any>()
     const roots: any[] = []
-
-    // 创建分类节点，同时持有子分类和文档列表
     for (const cat of categories.value) {
-      map.set(cat.id, { ...cat, type: 'category', children: [], docs: [] })
+      map.set(cat.id, {...cat, type: 'category', children: [], docs: []})
     }
-
-    // 构建分类层级
     for (const cat of categories.value) {
       const node = map.get(cat.id)
       if (cat.parentId && map.has(cat.parentId)) {
@@ -61,61 +98,90 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
         roots.push(node)
       }
     }
-
-    // 将文档挂载到对应分类下
     for (const doc of documents.value) {
       const catNode = map.get(doc.categoryId)
-      if (catNode) {
-        catNode.docs.push({ ...doc, type: 'doc' })
-      }
+      if (catNode) catNode.docs.push({...doc, type: 'doc'})
     }
-
+    if (state.value.sortMode === 'name') {
+      const sortByName = (a: any, b: any) => (a.name ?? a.title).localeCompare(b.name ?? b.title, 'zh-Hans-CN')
+      const sortNode = (node: any) => {
+        node.children.sort(sortByName)
+        node.docs.sort(sortByName)
+        node.children.forEach(sortNode)
+        return node
+      }
+      roots.forEach(sortNode)
+    }
     return roots
+  })
+
+  const filteredTreeData = computed(() => {
+    const kw = state.value.searchText.trim().toLowerCase()
+    if (!kw) return treeData.value
+    const filterNode = (node: any): any | null => {
+      const children = (node.children || []).map(filterNode).filter(Boolean)
+      const docs = (node.docs || []).filter((d: any) => d.title.toLowerCase().includes(kw))
+      const selfHit = node.name.toLowerCase().includes(kw)
+      if (!selfHit && children.length === 0 && docs.length === 0) return null
+      if (selfHit || children.length > 0 || docs.length > 0) {
+        state.value.expandedIds.add(node.id)
+      }
+      return {...node, children, docs}
+    }
+    return treeData.value.map(filterNode).filter(Boolean)
   })
 
   const currentDoc = computed(() => {
     if (!activeTabId.value) return null
-    return documents.value.find(d => d.id === activeTabId.value) || null
+    for (const book of ['work', 'study', 'life'] as KnowledgeBook[]) {
+      const d = documentsByBook.value[book].find(doc => doc.id === activeTabId.value)
+      if (d) return d
+    }
+    return null
   })
 
-  const selectedCategory = computed(() => {
-    if (!selectedCategoryId.value) return null
-    return categories.value.find(c => c.id === selectedCategoryId.value) || null
-  })
-
-  async function loadCategories() {
+  async function loadCategories(book: KnowledgeBook = currentBook.value) {
     try {
-      categories.value = (await ListKnowledgeCategories()) || []
+      categoriesByBook.value[book] = (await ListKnowledgeCategories(book)) || []
     } catch (e) {
       console.error('Failed to load categories:', e)
-      categories.value = []
+      categoriesByBook.value[book] = []
     }
   }
 
-  async function loadDocuments() {
+  async function loadDocuments(book: KnowledgeBook = currentBook.value) {
     try {
-      documents.value = (await ListAllKnowledgeDocuments()) || []
+      documentsByBook.value[book] = (await ListAllKnowledgeDocuments(book)) || []
     } catch (e) {
       console.error('Failed to load documents:', e)
-      documents.value = []
+      documentsByBook.value[book] = []
     }
   }
 
-  /** 进行中的文档加载（按 docId 复用，防止并发重复请求与旧数据覆盖） */
-  const inflightLoads = new Map<string, Promise<KnowledgeDoc | null>>()
+  async function loadBook(book: KnowledgeBook) {
+    await Promise.all([loadCategories(book), loadDocuments(book), refreshSummary(book), refreshQuickAccess(book)])
+  }
 
-  function loadDocContent(docId: string): Promise<KnowledgeDoc | null> {
+  function setBook(book: KnowledgeBook) {
+    currentBook.value = book
+  }
+
+  const inflightLoads = new Map<string, Promise<KnowledgeDocument | null>>()
+  function loadDocContent(docId: string): Promise<KnowledgeDocument | null> {
     const existing = inflightLoads.get(docId)
     if (existing) return existing
     const p = (async () => {
       try {
         const doc = await GetKnowledgeDocument(docId)
-        const idx = documents.value.findIndex(d => d.id === docId)
-        if (idx >= 0) {
-          documents.value[idx] = doc
-        } else {
-          documents.value.push(doc)
+        for (const book of ['work', 'study', 'life'] as KnowledgeBook[]) {
+          const list = documentsByBook.value[book]
+          const idx = list.findIndex(d => d.id === docId)
+          if (idx >= 0) {
+            list[idx] = doc
+            return doc
+          }
         }
+        documentsByBook.value[currentBook.value].push(doc)
         return doc
       } catch (e) {
         console.error('Failed to load doc:', e)
@@ -128,53 +194,38 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     return p
   }
 
-  async function selectDocument(doc: KnowledgeDoc) {
+  async function selectDocument(doc: KnowledgeDocument) {
     const existing = openTabs.value.find(t => t.docId === doc.id)
-    if (existing) {
-      existing.title = doc.title || existing.title
-    } else {
-      openTabs.value.push({
-        docId: doc.id,
-        title: doc.title,
-        modified: false
-      })
-    }
+    if (existing) existing.title = doc.title || existing.title
+    else openTabs.value.push({docId: doc.id, title: doc.title, modified: false})
     activeTabId.value = doc.id
-    selectedCategoryId.value = doc.categoryId
-
-    // 无条件加载完整内容：in-flight 复用避免并发重复请求，同时保证 content 最新
+    state.value.selectedId = doc.id
     await loadDocContent(doc.id)
   }
 
   function switchTab(docId: string) {
     activeTabId.value = docId
-    const doc = documents.value.find(d => d.id === docId)
-    if (doc) {
-      selectedCategoryId.value = doc.categoryId
-    }
+    const doc = currentDoc.value
+    if (doc) state.value.selectedId = doc.id
   }
 
   function closeTab(docId: string) {
     const idx = openTabs.value.findIndex(t => t.docId === docId)
-    openTabs.value.splice(idx, 1)
+    if (idx > -1) openTabs.value.splice(idx, 1)
     if (activeTabId.value === docId) {
-      activeTabId.value = openTabs.value.length > 0 
-        ? openTabs.value[openTabs.value.length - 1].docId 
-        : null
+      activeTabId.value = openTabs.value.length > 0 ? openTabs.value[openTabs.value.length - 1].docId : null
     }
   }
 
-  async function saveDocument(docId: string, updates: { title?: string; content?: string }) {
+  async function saveDocument(docId: string, updates: {title?: string; content?: string}) {
     try {
       await UpdateKnowledgeDocument(docId, updates)
       const tab = openTabs.value.find(t => t.docId === docId)
-      if (tab && updates.title) {
-        tab.title = updates.title
-      }
       if (tab) {
+        if (updates.title) tab.title = updates.title
         tab.modified = false
       }
-      const doc = documents.value.find(d => d.id === docId)
+      const doc = currentDoc.value
       if (doc) {
         if (updates.title) doc.title = updates.title
         if (updates.content) doc.content = updates.content
@@ -187,9 +238,9 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
 
   async function addCategory(name: string, parentId: string | null = null) {
     try {
-      const cat = await CreateKnowledgeCategory(name, parentId)
-      if (!cat) throw new Error('后端返回空数据')
-      categories.value.push(cat)
+      const cat = await CreateKnowledgeCategory(name, parentId, currentBook.value)
+      categoriesByBook.value[currentBook.value].push(cat)
+      if (!name) draftIds.value.add(cat.id)
       return cat
     } catch (e) {
       console.error('Failed to create category:', e)
@@ -200,26 +251,30 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   async function renameCategory(id: string, name: string) {
     try {
       await RenameKnowledgeCategory(id, name)
-      const cat = categories.value.find(c => c.id === id)
+      const cat = categoriesByBook.value[currentBook.value].find(c => c.id === id)
       if (cat) cat.name = name
+      draftIds.value.delete(id)
     } catch (e) {
       console.error('Failed to rename category:', e)
       throw e
     }
   }
 
+  async function moveCategory(id: string, parentId: string | null) {
+    await MoveKnowledgeCategory(id, parentId)
+    await loadCategories()
+  }
+
   async function deleteCategory(id: string) {
     try {
       await DeleteKnowledgeCategory(id)
-      categories.value = categories.value.filter(c => c.id !== id)
-      const catDocs = documents.value.filter(d => d.categoryId === id)
-      for (const d of catDocs) {
-        openTabs.value = openTabs.value.filter(t => t.docId !== d.id)
-      }
-      documents.value = documents.value.filter(d => d.categoryId !== id)
-      if (selectedCategoryId.value === id) {
-        selectedCategoryId.value = null
-      }
+      categoriesByBook.value[currentBook.value] = categoriesByBook.value[currentBook.value].filter(c => c.id !== id)
+      documentsByBook.value[currentBook.value] = documentsByBook.value[currentBook.value]
+        .filter(d => d.categoryId !== id)
+      openTabs.value = openTabs.value.filter(t => documentsByBook.value[currentBook.value].some(d => d.id === t.docId))
+      if (state.value.selectedId === id) state.value.selectedId = null
+      await refreshSummary()
+      await refreshQuickAccess()
     } catch (e) {
       console.error('Failed to delete category:', e)
       throw e
@@ -229,15 +284,11 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   async function addDocument(categoryId: string, title: string = '无标题') {
     try {
       const doc = await CreateKnowledgeDocument(categoryId, title)
-      if (!doc) throw new Error('后端返回空数据')
-      documents.value.push(doc)
-      selectedCategoryId.value = categoryId
-      openTabs.value.push({
-        docId: doc.id,
-        title: doc.title,
-        modified: false
-      })
+      documentsByBook.value[currentBook.value].push(doc)
+      if (!title) draftIds.value.add(doc.id)
+      openTabs.value.push({docId: doc.id, title: doc.title, modified: false})
       activeTabId.value = doc.id
+      state.value.selectedId = doc.id
       return doc
     } catch (e) {
       console.error('Failed to create document:', e)
@@ -248,24 +299,24 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   async function deleteDocument(id: string) {
     try {
       await DeleteKnowledgeDocument(id)
-      documents.value = documents.value.filter(d => d.id !== id)
+      documentsByBook.value[currentBook.value] = documentsByBook.value[currentBook.value].filter(d => d.id !== id)
       openTabs.value = openTabs.value.filter(t => t.docId !== id)
       if (activeTabId.value === id) {
-        activeTabId.value = openTabs.value.length > 0 
-          ? openTabs.value[openTabs.value.length - 1].docId 
-          : null
+        activeTabId.value = openTabs.value.length > 0 ? openTabs.value[openTabs.value.length - 1].docId : null
       }
+      draftIds.value.delete(id)
+      await refreshSummary()
+      await refreshQuickAccess()
     } catch (e) {
       console.error('Failed to delete document:', e)
       throw e
     }
   }
 
-  /** 移动文档到其他分类（改目录） */
   async function moveDocument(docId: string, categoryId: string) {
     try {
-      await UpdateKnowledgeDocument(docId, { categoryId })
-      const doc = documents.value.find(d => d.id === docId)
+      await UpdateKnowledgeDocument(docId, {categoryId})
+      const doc = documentsByBook.value[currentBook.value].find(d => d.id === docId)
       if (doc) doc.categoryId = categoryId
     } catch (e) {
       console.error('Failed to move document:', e)
@@ -273,25 +324,113 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     }
   }
 
-  function markModified(docId: string) {
-    const tab = openTabs.value.find(t => t.docId === docId)
-    if (tab) {
-      tab.modified = true
+  async function reorder(payload: {parentId: string; categoryId: string; ids: string[]}) {
+    await ReorderTree({book: currentBook.value, ...payload})
+    await loadCategories()
+    await loadDocuments()
+  }
+
+  async function reorderDocuments(categoryId: string, ids: string[]) {
+    await ReorderTree({book: currentBook.value, parentId: '', categoryId, ids})
+    await loadDocuments()
+  }
+
+  async function archiveItems(ids: string[], archived: boolean) {
+    await ArchiveItems(ids, archived)
+    await loadCategories()
+    await loadDocuments()
+    await refreshSummary()
+    await refreshQuickAccess()
+  }
+
+  async function restoreTrash(ids: string[]) {
+    await RestoreTrashItems(ids)
+    await refreshTrash(1)
+    await refreshSummary()
+  }
+
+  async function purgeTrash(ids: string[]) {
+    await PurgeTrashItems(ids)
+    await refreshTrash(1)
+    await refreshSummary()
+  }
+
+  async function emptyTrash() {
+    await EmptyTrash(currentBook.value)
+    await refreshTrash(1)
+    await refreshSummary()
+  }
+
+  async function refreshTrash(page: number, pageSize = 20, keyword = '') {
+    const res = await ListTrashItems(currentBook.value, page, pageSize, keyword)
+    trashList.value = res.items
+    trashTotal.value = res.total
+  }
+
+  async function refreshArchive(page: number, pageSize = 20, keyword = '') {
+    const res = await ListArchiveItems(currentBook.value, page, pageSize, keyword)
+    archiveList.value = res.items
+    archiveTotal.value = res.total
+  }
+
+  async function refreshSummary(book: KnowledgeBook = currentBook.value) {
+    try {
+      summary.value = await GetKnowledgeSummary(book)
+    } catch (e) {
+      console.error('Failed to load summary:', e)
     }
   }
 
+  async function refreshQuickAccess(book: KnowledgeBook = currentBook.value) {
+    try {
+      quickByBook.value[book] = await ListQuickAccess(book)
+    } catch (e) {
+      console.error('Failed to load quick access:', e)
+    }
+  }
+
+  async function addQuickAccess(docId: string) {
+    await AddQuickAccess(currentBook.value, docId)
+    await refreshQuickAccess()
+  }
+
+  async function removeQuickAccess(docId: string) {
+    await RemoveQuickAccess(currentBook.value, docId)
+    await refreshQuickAccess()
+  }
+
+  function markModified(docId: string) {
+    const tab = openTabs.value.find(t => t.docId === docId)
+    if (tab) tab.modified = true
+  }
+
   return {
-    categories,
-    documents,
+    currentBook,
+    categoriesByBook,
+    documentsByBook,
     openTabs,
     activeTabId,
-    selectedCategoryId,
     loading,
+    categories,
+    documents,
     treeData,
+    filteredTreeData,
     currentDoc,
-    selectedCategory,
+    bookState,
+    state,
+    editingId,
+    draggingId,
+    draftIds,
+    quickByBook,
+    summary,
+    trashList,
+    archiveList,
+    trashTotal,
+    archiveTotal,
     loadCategories,
     loadDocuments,
+    loadBook,
+    setBook,
     loadDocContent,
     selectDocument,
     switchTab,
@@ -299,10 +438,23 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     saveDocument,
     addCategory,
     renameCategory,
+    moveCategory,
     deleteCategory,
     addDocument,
     deleteDocument,
     moveDocument,
+    reorder,
+    reorderDocuments,
+    archiveItems,
+    restoreTrash,
+    purgeTrash,
+    emptyTrash,
+    refreshTrash,
+    refreshArchive,
+    refreshSummary,
+    refreshQuickAccess,
+    addQuickAccess,
+    removeQuickAccess,
     markModified,
   }
 })

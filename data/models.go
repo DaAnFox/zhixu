@@ -60,11 +60,14 @@ type Diary struct {
 // ── 内容沉淀 ──
 
 type KnowledgeCategory struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	ParentID  *string `json:"parentId"` // null = 一级
-	Level     int    `json:"level"`     // 1 | 2 | 3
-	SortOrder int    `json:"sortOrder"`
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	ParentID   *string `json:"parentId"` // null = 一级
+	Level      int     `json:"level"`    // 1 | 2 | 3
+	SortOrder  int     `json:"sortOrder"`
+	Book       string  `json:"book"`       // work | study | life
+	DeletedAt  *string `json:"deletedAt"`  // 非空=回收站
+	ArchivedAt *string `json:"archivedAt"` // 非空=已归档
 }
 
 type KnowledgeDocument struct {
@@ -74,6 +77,45 @@ type KnowledgeDocument struct {
 	Content    string    `json:"content"` // 富文本 HTML
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
+	Book       string    `json:"book"`
+	SortOrder  int       `json:"sortOrder"`
+	DeletedAt  *string   `json:"deletedAt"`
+	ArchivedAt *string   `json:"archivedAt"`
+}
+
+// QuickAccess 快捷访问项(按账套隔离,仅指向正常文档)
+type QuickAccess struct {
+	ID        string `json:"id"`
+	Book      string `json:"book"`
+	DocID     string `json:"docId"`
+	DocTitle  string `json:"docTitle"`
+	SortOrder int    `json:"sortOrder"`
+}
+
+// TrashItem 回收站/归档列表统一项(分类与文档混排)
+type TrashItem struct {
+	ID         string  `json:"id"`
+	Type       string  `json:"type"` // "category" | "doc"
+	Name       string  `json:"name"`
+	ParentID   *string `json:"parentId"`
+	CategoryID string  `json:"categoryId"` // doc 类型才有
+	Book       string  `json:"book"`
+	DeletedAt  string  `json:"deletedAt"`
+	ArchivedAt *string `json:"archivedAt"`
+}
+
+// PagedItems 分页列表响应
+type PagedItems struct {
+	Items    []*TrashItem `json:"items"`
+	Total    int          `json:"total"`
+	Page     int          `json:"page"`
+	PageSize int          `json:"pageSize"`
+}
+
+// KnowledgeSummary 底部徽标数据
+type KnowledgeSummary struct {
+	TrashCount   int `json:"trashCount"`
+	ArchiveCount int `json:"archiveCount"`
 }
 
 type Backlink struct {
