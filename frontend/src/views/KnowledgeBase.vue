@@ -8,6 +8,8 @@ import { cleanPaste } from '../utils/paste-cleaner'
 import { YuqueRichText } from 'yuque-editor-core/vue'
 import type { YuqueEditorRef, UploadResult } from 'yuque-editor-core/editor'
 import FloatToolbar from '../components/FloatToolbar.vue'
+import KnowledgeSidebar from '../components/knowledge/KnowledgeSidebar.vue'
+import RecycleArchivePane from '../components/knowledge/RecycleArchivePane.vue'
 import {
   FileAddOutlined,
   SearchOutlined,
@@ -747,7 +749,7 @@ function isExpanded(id: string) {
 
 function handleCategoryClick(node: any) {
   toggleExpand(node.id)
-  store.selectedCategoryId = node.id
+  store.state.selectedId = node.id
 }
 
 /** 判断分类节点是否有内容（子分类或文档） */
@@ -1183,7 +1185,7 @@ async function createCategory() {
 }
 
 async function createDocument(categoryId?: string) {
-  const targetId = categoryId || store.selectedCategoryId
+  const targetId = categoryId || findCategoryNode(store.state.selectedId)
   if (targetId) {
     // 先保存当前文档的未落盘修改
     flushPendingSave()
@@ -1196,6 +1198,47 @@ async function createDocument(categoryId?: string) {
     docTitle.value = ''
     await store.addDocument(targetId, '无标题')
     isEditorLoading.value = true
+  }
+}
+
+/** 新建分类/文档入口(由侧边栏按钮触发) */
+function findCategoryNode(id: string | null): string | null {
+  if (!id) return null
+  const walk = (nodes: any[]): string | null => {
+    for (const n of nodes) {
+      if (n.id === id) return n.type === 'category' ? n.id : n.parentId
+      const hit = walk(n.children || [])
+      if (hit) return hit
+    }
+    return null
+  }
+  return walk(store.treeData)
+}
+
+function startNewCategory() {
+  store.addCategory('', null).then(cat => { store.editingId = cat.id })
+}
+
+function startNewDoc() {
+  const catId = findCategoryNode(store.state.selectedId) || store.treeData[0]?.id || ''
+  store.addDocument(catId, '').then(doc => { store.editingId = doc.id })
+}
+
+/** 回收站/已归档特殊 Tab */
+const specialTabs = ref<Array<'trash' | 'archive'>>([])
+const activeSpecialTab = ref<'trash' | 'archive' | null>(null)
+
+function openSpecialTab(tab: 'trash' | 'archive') {
+  if (!specialTabs.value.includes(tab)) specialTabs.value.push(tab)
+  activeSpecialTab.value = tab
+  if (tab === 'trash') void store.refreshTrash(1)
+  else void store.refreshArchive(1)
+}
+
+function closeSpecialTab(tab: 'trash' | 'archive') {
+  specialTabs.value = specialTabs.value.filter(t => t !== tab)
+  if (activeSpecialTab.value === tab) {
+    activeSpecialTab.value = specialTabs.value.length ? specialTabs.value[specialTabs.value.length - 1] : null
   }
 }
 
@@ -1270,10 +1313,7 @@ onMounted(async () => {
       if (editorRef.value) fn(editorRef.value)
     })
   }
-  await Promise.all([
-    store.loadCategories(),
-    store.loadDocuments()
-  ])
+  await store.loadBook('work')
   console.log(`%c[Lifecycle] onMounted → 文档列表加载完成，activeTabId=${store.activeTabId}, openTabs=${store.openTabs.length}`, 'color:#D97706')
 
   // 组件重新挂载时（如从设置页切回），恢复当前活动文档的内容
@@ -1303,7 +1343,7 @@ onMounted(async () => {
 
   // 默认展开所有根分类
   for (const cat of store.treeData) {
-    expandedKeys.value.add(cat.id)
+    store.state.expandedIds.add(cat.id)
   }
 
   // tab 溢出计算：监听 tabs-bar 宽度变化
@@ -1337,178 +1377,16 @@ onUnmounted(() => {
 
 <template>
   <div class="kb-root">
-    <!-- 左侧边栏 -->
-    <aside class="kb-sidebar">
-      <div class="sidebar-header">
-        <div class="sidebar-title">
-          <FolderOutlined class="sidebar-title-icon" />
-          <span>知识</span>
-        </div>
-        <a-tooltip title="新建文档">
-          <button
-            class="icon-btn"
-            :disabled="!store.selectedCategoryId"
-            @click="() => createDocument()"
-          >
-            <FileAddOutlined />
-          </button>
-        </a-tooltip>
-      </div>
-
-      <div class="search-box">
-        <SearchOutlined class="search-icon" />
-        <input
-          v-model="searchKeyword"
-          class="search-input"
-          placeholder="搜索文档..."
-        />
-        <button v-if="searchKeyword" class="search-clear" @click="searchKeyword = ''">×</button>
-      </div>
-
-      <div class="tree-container">
-        <template v-if="isSearching">
-          <div class="search-results">
-            <p class="search-count">{{ filteredDocs.length }} 个结果</p>
-            <div
-              v-for="doc in filteredDocs"
-              :key="doc.id"
-              class="search-item"
-              :class="{ active: store.currentDoc?.id === doc.id }"
-              @click="selectDocument(doc)"
-            >
-              <FileOutlined class="search-item-icon" />
-              <div class="search-item-info">
-                <p class="search-item-title">{{ doc.title }}</p>
-              </div>
-            </div>
-            <div v-if="filteredDocs.length === 0" class="search-empty">
-              无匹配文档
-            </div>
-          </div>
-        </template>
-
-        <template v-else>
-          <!-- Level 1: 根分类 -->
-          <template v-for="root in store.treeData" :key="root.id">
-            <div
-              class="tree-item cat-item"
-              :class="{ active: store.selectedCategoryId === root.id }"
-              @click="handleCategoryClick(root)"
-              @contextmenu="showContextMenu($event, root, 'category')"
-            >
-              <span
-                v-if="hasContent(root)"
-                class="expand-toggle"
-                :class="{ collapsed: !isExpanded(root.id) }"
-              >▸</span>
-              <span v-else class="expand-toggle leaf"></span>
-              <FolderOutlined class="tree-icon" />
-              <span class="tree-label">{{ root.name }}</span>
-              <span class="tree-count" v-if="root.docs.length > 0">{{ root.docs.length }}</span>
-            </div>
-
-            <!-- Level 1 展开内容：子分类 + 文档 -->
-            <template v-if="isExpanded(root.id)">
-              <!-- Level 2: 子分类 -->
-              <template v-for="child in root.children" :key="child.id">
-                <div
-                  class="tree-item cat-item level-2"
-                  :class="{ active: store.selectedCategoryId === child.id }"
-                  @click="handleCategoryClick(child)"
-                  @contextmenu="showContextMenu($event, child, 'category')"
-                >
-                  <span
-                    v-if="hasContent(child)"
-                    class="expand-toggle"
-                    :class="{ collapsed: !isExpanded(child.id) }"
-                  >▸</span>
-                  <span v-else class="expand-toggle leaf"></span>
-                  <FolderOutlined class="tree-icon" />
-                  <span class="tree-label">{{ child.name }}</span>
-                  <span class="tree-count" v-if="child.docs.length > 0">{{ child.docs.length }}</span>
-                </div>
-
-                <!-- Level 2 展开内容：子子分类 + 文档 -->
-                <template v-if="isExpanded(child.id)">
-                  <!-- Level 3: 子子分类 -->
-                  <template v-for="grandchild in child.children" :key="grandchild.id">
-                    <div
-                      class="tree-item cat-item level-3"
-                      :class="{ active: store.selectedCategoryId === grandchild.id }"
-                      @click="handleCategoryClick(grandchild)"
-                      @contextmenu="showContextMenu($event, grandchild, 'category')"
-                    >
-                      <span
-                        v-if="hasContent(grandchild)"
-                        class="expand-toggle"
-                        :class="{ collapsed: !isExpanded(grandchild.id) }"
-                      >▸</span>
-                      <span v-else class="expand-toggle leaf"></span>
-                      <FolderOutlined class="tree-icon" />
-                      <span class="tree-label">{{ grandchild.name }}</span>
-                      <span class="tree-count" v-if="grandchild.docs.length > 0">{{ grandchild.docs.length }}</span>
-                    </div>
-
-                    <!-- Level 3 展开内容：文档 -->
-                    <template v-if="isExpanded(grandchild.id)">
-                      <div
-                        v-for="doc in grandchild.docs"
-                        :key="doc.id"
-                        class="tree-item doc-item level-4"
-                        :class="{ active: store.currentDoc?.id === doc.id }"
-                        @click="selectDocument(doc)"
-                        @contextmenu="showContextMenu($event, doc, 'doc')"
-                      >
-                        <span class="expand-toggle leaf"></span>
-                        <FileOutlined class="tree-icon" />
-                        <span class="tree-label">{{ doc.title }}</span>
-                      </div>
-                    </template>
-                  </template>
-
-                  <!-- Level 2 的文档 -->
-                  <div
-                    v-for="doc in child.docs"
-                    :key="doc.id"
-                    class="tree-item doc-item level-3"
-                    :class="{ active: store.currentDoc?.id === doc.id }"
-                    @click="selectDocument(doc)"
-                    @contextmenu="showContextMenu($event, doc, 'doc')"
-                  >
-                    <span class="expand-toggle leaf"></span>
-                    <FileOutlined class="tree-icon" />
-                    <span class="tree-label">{{ doc.title }}</span>
-                  </div>
-                </template>
-              </template>
-
-              <!-- Level 1 的文档 -->
-              <div
-                v-for="doc in root.docs"
-                :key="doc.id"
-                class="tree-item doc-item level-2"
-                :class="{ active: store.currentDoc?.id === doc.id }"
-                @click="selectDocument(doc)"
-                @contextmenu="showContextMenu($event, doc, 'doc')"
-              >
-                <span class="expand-toggle leaf"></span>
-                <FileOutlined class="tree-icon" />
-                <span class="tree-label">{{ doc.title }}</span>
-              </div>
-            </template>
-          </template>
-        </template>
-      </div>
-
-      <div class="sidebar-footer">
-        <button class="footer-btn" @click="openNewCat()">
-          新建分类
-        </button>
-        <button class="footer-btn" @click="store.loadCategories()">
-          刷新
-        </button>
-      </div>
-    </aside>
+    <!-- 左侧目录栏 -->
+    <KnowledgeSidebar
+      :active-bin="activeSpecialTab"
+      @select-doc="selectDocument"
+      @select-category="node => store.state.selectedId = node.id"
+      @new-category="startNewCategory"
+      @new-doc="startNewDoc"
+      @open-trash="openSpecialTab('trash')"
+      @open-archive="openSpecialTab('archive')"
+    />
 
     <!-- 右侧工作区 -->
     <main class="kb-main">
@@ -1538,8 +1416,23 @@ onUnmounted(() => {
           </a-dropdown>
         </template>
         <div v-else class="tabs-empty">暂无打开的文档</div>
+        <!-- 特殊 Tab(回收站/已归档) -->
+        <div
+          v-for="tab in specialTabs"
+          :key="'special-' + tab"
+          class="tab special-tab"
+          :class="{active: activeSpecialTab === tab}"
+          @click="activeSpecialTab = tab"
+        >
+          <span>{{ tab === 'trash' ? '回收站' : '已归档' }}</span>
+          <button class="tab-close" @click.stop="closeSpecialTab(tab)">×</button>
+        </div>
       </div>
 
+      <!-- 回收站/已归档列表视图 -->
+      <RecycleArchivePane v-if="activeSpecialTab" :mode="activeSpecialTab" />
+
+      <template v-else>
       <!-- 编辑区域 -->
       <div class="editor-layout" v-if="store.currentDoc">
         <!-- 文档主标题输入区 -->
@@ -1606,18 +1499,11 @@ onUnmounted(() => {
       </div>
 
       <!-- 空状态 -->
-      <div v-else-if="store.selectedCategory" class="empty-state">
-        <h2 class="empty-title">{{ store.selectedCategory!.name }}</h2>
-        <p class="empty-desc">该分类下暂无文档</p>
-        <a-button type="primary" @click="createDocument">
-          <template #icon><FileAddOutlined /></template>新建文档
-        </a-button>
-      </div>
-
       <div v-else class="empty-state">
         <div class="empty-icon"><FileOutlined /></div>
         <p class="empty-text">选择左侧文档开始编辑</p>
       </div>
+      </template>
     </main>
 
     <!-- 右键菜单 -->
