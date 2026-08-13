@@ -214,7 +214,13 @@ func TestKnowledgeSidebar(t *testing.T) {
 		if len(docs) != 0 {
 			t.Fatalf("expected no visible docs, got %d", len(docs))
 		}
-		// TODO(Task8): ListTrashItems 断言 total==2(分类+文档)
+		trash, err := ListTrashItems("work", 1, 20, "")
+		if err != nil {
+			t.Fatalf("list trash: %v", err)
+		}
+		if trash.Total != 3 {
+			t.Fatalf("expected 3 trash items (category+sub+doc), got %d", trash.Total)
+		}
 
 		if err := RestoreKnowledgeCategory(cat.ID); err != nil {
 			t.Fatalf("restore cat: %v", err)
@@ -250,13 +256,26 @@ func TestKnowledgeSidebar(t *testing.T) {
 		if len(docs) != 0 {
 			t.Fatal("archived doc still visible")
 		}
-		// TODO(Task8): ListArchiveItems("work",1,20,"") 断言 total==2
+		arc, err := ListArchiveItems("work", 1, 20, "")
+		if err != nil {
+			t.Fatalf("list archive: %v", err)
+		}
+		if arc.Total != 2 {
+			t.Fatalf("expected 2 archive items, got %d", arc.Total)
+		}
 
 		// 归档态文档再删除 → 进入回收站并取消归档
 		if err := SoftDeleteKnowledgeDocument(d1.ID); err != nil {
 			t.Fatalf("soft delete archived doc: %v", err)
 		}
-		// TODO(Task8): archive total==1;trash total==1
+		arc, _ = ListArchiveItems("work", 1, 20, "")
+		if arc.Total != 1 {
+			t.Fatalf("expected 1 archive item after doc moved to trash, got %d", arc.Total)
+		}
+		trash, _ := ListTrashItems("work", 1, 20, "")
+		if trash.Total != 1 {
+			t.Fatalf("expected 1 trash item, got %d", trash.Total)
+		}
 
 		// 取消归档:分类恢复,但已删除的文档仍在回收站(不可见)
 		if err := UnarchiveKnowledgeCategory(cat.ID); err != nil {
@@ -308,6 +327,10 @@ func TestKnowledgeSidebar(t *testing.T) {
 		if err := EmptyTrash("work"); err != nil {
 			t.Fatalf("empty work trash: %v", err)
 		}
+		lifeTrash, _ := ListTrashItems("life", 1, 20, "")
+		if lifeTrash.Total != 1 {
+			t.Fatalf("expected life trash 1, got %d", lifeTrash.Total)
+		}
 		var workCnt, lifeCnt int
 		if err := db.QueryRow("SELECT COUNT(*) FROM knowledge_categories WHERE book = 'work' AND deleted_at IS NOT NULL").Scan(&workCnt); err != nil {
 			t.Fatalf("count work trash: %v", err)
@@ -317,6 +340,48 @@ func TestKnowledgeSidebar(t *testing.T) {
 		}
 		if workCnt != 0 || lifeCnt != 1 {
 			t.Fatalf("expected work 0 / life 1 trash categories, got %d / %d", workCnt, lifeCnt)
+		}
+	})
+
+	t.Run("TrashPaging", func(t *testing.T) {
+		if err := InitDBTest(filepath.Join(t.TempDir(), "test.db")); err != nil {
+			t.Fatalf("init test db: %v", err)
+		}
+		t.Cleanup(Close)
+
+		cat, err := CreateKnowledgeCategory("分页组", nil, "work")
+		if err != nil {
+			t.Fatalf("create cat: %v", err)
+		}
+		for i := 0; i < 25; i++ {
+			if _, err := CreateKnowledgeDocument(cat.ID, "文档"); err != nil {
+				t.Fatalf("create doc %d: %v", i, err)
+			}
+		}
+		if err := SoftDeleteKnowledgeCategory(cat.ID); err != nil {
+			t.Fatalf("soft delete: %v", err)
+		}
+		page1, err := ListTrashItems("work", 1, 20, "")
+		if err != nil {
+			t.Fatalf("page1: %v", err)
+		}
+		if len(page1.Items) != 20 || page1.Total != 26 {
+			t.Fatalf("expected 20/26, got %d/%d", len(page1.Items), page1.Total)
+		}
+		page2, _ := ListTrashItems("work", 2, 20, "")
+		if len(page2.Items) != 6 {
+			t.Fatalf("expected 6 on page2, got %d", len(page2.Items))
+		}
+		kw, _ := ListTrashItems("work", 1, 20, "分页组")
+		if kw.Total != 1 || kw.Items[0].Type != "category" {
+			t.Fatalf("keyword filter wrong: %+v", kw)
+		}
+		sum, err := GetKnowledgeSummary("work")
+		if err != nil {
+			t.Fatalf("summary: %v", err)
+		}
+		if sum.TrashCount != 26 {
+			t.Fatalf("expected trash count 26, got %d", sum.TrashCount)
 		}
 	})
 }

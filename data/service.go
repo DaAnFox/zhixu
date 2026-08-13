@@ -1248,6 +1248,104 @@ func EmptyTrash(book string) error {
 	return nil
 }
 
+// ListTrashItems 回收站分页列表(分类+文档混排,名称模糊搜索)
+func ListTrashItems(book string, page, pageSize int, keyword string) (*PagedItems, error) {
+	return listBinItems(book, page, pageSize, keyword, true)
+}
+
+// ListArchiveItems 已归档分页列表
+func ListArchiveItems(book string, page, pageSize int, keyword string) (*PagedItems, error) {
+	return listBinItems(book, page, pageSize, keyword, false)
+}
+
+func listBinItems(book string, page, pageSize int, keyword string, trash bool) (*PagedItems, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	stateCol := "archived_at"
+	if trash {
+		stateCol = "deleted_at"
+	}
+	catWhere := "book = ? AND " + stateCol + " IS NOT NULL"
+	docWhere := "book = ? AND " + stateCol + " IS NOT NULL"
+	args := []interface{}{book}
+	if keyword != "" {
+		catWhere += " AND name LIKE ?"
+		docWhere += " AND title LIKE ?"
+		args = append(args, "%"+keyword+"%")
+	}
+
+	countArgs := append([]interface{}{}, args...)
+	countSQL := "SELECT (SELECT COUNT(*) FROM knowledge_categories WHERE " + catWhere + ") + (SELECT COUNT(*) FROM knowledge_documents WHERE " + docWhere + ")"
+	var total int
+	if err := db.QueryRow(countSQL, append(countArgs, countArgs...)...).Scan(&total); err != nil {
+		return nil, fmt.Errorf("count items: %w", err)
+	}
+
+	listSQL := `
+		SELECT id, 'category' AS type, name, parent_id, '' AS category_id, book, COALESCE(deleted_at,'') AS deleted_at, archived_at
+		FROM knowledge_categories WHERE ` + catWhere + `
+		UNION ALL
+		SELECT id, 'doc' AS type, title, NULL, category_id, book, COALESCE(deleted_at,'') AS deleted_at, archived_at
+		FROM knowledge_documents WHERE ` + docWhere + `
+		ORDER BY deleted_at DESC
+		LIMIT ? OFFSET ?`
+	listArgs := append([]interface{}{}, args...)
+	listArgs = append(listArgs, args...)
+	listArgs = append(listArgs, pageSize, (page-1)*pageSize)
+	rows, err := db.Query(listSQL, listArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("list items: %w", err)
+	}
+	defer rows.Close()
+	items := make([]*TrashItem, 0)
+	for rows.Next() {
+		it := &TrashItem{}
+		var pid, cid *string
+		var arc *string
+		if err := rows.Scan(&it.ID, &it.Type, &it.Name, &pid, &cid, &it.Book, &it.DeletedAt, &arc); err != nil {
+			return nil, err
+		}
+		it.ParentID, it.CategoryID, it.ArchivedAt = pid, stringFromPtr(cid), arc
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return &PagedItems{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+func stringFromPtr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// GetKnowledgeSummary 回收站/归档数量(底部徽标)
+func GetKnowledgeSummary(book string) (*KnowledgeSummary, error) {
+	s := &KnowledgeSummary{}
+	var cats, docs int
+	if err := db.QueryRow("SELECT COUNT(*) FROM knowledge_categories WHERE book = ? AND deleted_at IS NOT NULL", book).Scan(&cats); err != nil {
+		return nil, err
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM knowledge_documents WHERE book = ? AND deleted_at IS NOT NULL", book).Scan(&docs); err != nil {
+		return nil, err
+	}
+	s.TrashCount = cats + docs
+	if err := db.QueryRow("SELECT COUNT(*) FROM knowledge_categories WHERE book = ? AND archived_at IS NOT NULL", book).Scan(&cats); err != nil {
+		return nil, err
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM knowledge_documents WHERE book = ? AND archived_at IS NOT NULL", book).Scan(&docs); err != nil {
+		return nil, err
+	}
+	s.ArchiveCount = cats + docs
+	return s, nil
+}
+
 func scanKnowledgeDocs(rows *sql.Rows) ([]*KnowledgeDocument, error) {
 	list := make([]*KnowledgeDocument, 0)
 	for rows.Next() {
