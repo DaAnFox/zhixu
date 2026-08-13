@@ -181,6 +181,49 @@ func TestKnowledgeSidebar(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("TrashFlow", func(t *testing.T) {
+		if err := InitDBTest(filepath.Join(t.TempDir(), "test.db")); err != nil {
+			t.Fatalf("init test db: %v", err)
+		}
+		t.Cleanup(Close)
+
+		cat, err := CreateKnowledgeCategory("待删", nil, "work")
+		if err != nil {
+			t.Fatalf("create cat: %v", err)
+		}
+		sub, err := CreateKnowledgeCategory("子目录", &cat.ID, "work")
+		if err != nil {
+			t.Fatalf("create sub: %v", err)
+		}
+		if _, err := CreateKnowledgeDocument(sub.ID, "文档A"); err != nil {
+			t.Fatalf("create doc: %v", err)
+		}
+		// TODO(Task9): AddQuickAccess("work", d1.ID) 后断言快捷引用被清理
+
+		if err := SoftDeleteKnowledgeCategory(cat.ID); err != nil {
+			t.Fatalf("soft delete cat: %v", err)
+		}
+		list, _ := ListKnowledgeCategories("work")
+		for _, c := range list {
+			if c.ID == cat.ID || c.ID == sub.ID {
+				t.Fatal("soft-deleted category still visible")
+			}
+		}
+		docs, _ := ListAllKnowledgeDocuments("work")
+		if len(docs) != 0 {
+			t.Fatalf("expected no visible docs, got %d", len(docs))
+		}
+		// TODO(Task8): ListTrashItems 断言 total==2(分类+文档)
+
+		if err := RestoreKnowledgeCategory(cat.ID); err != nil {
+			t.Fatalf("restore cat: %v", err)
+		}
+		docs, _ = ListAllKnowledgeDocuments("work")
+		if len(docs) != 1 {
+			t.Fatalf("expected 1 doc after restore, got %d", len(docs))
+		}
+	})
 }
 
 func columnExists(tbl, col string) bool {

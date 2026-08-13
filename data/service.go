@@ -680,7 +680,8 @@ func UpdateCategorySortOrder(id string, sortOrder int) error {
 	return err
 }
 
-func DeleteKnowledgeCategory(id string) error {
+// SoftDeleteKnowledgeCategory 移入回收站(级联子树);同步清理快捷引用
+func SoftDeleteKnowledgeCategory(id string) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -693,20 +694,61 @@ func DeleteKnowledgeCategory(id string) error {
 		return fmt.Errorf("collect descendants: %w", err)
 	}
 	allIDs = append([]string{id}, allIDs...)
-
-	// 用占位符列表批量删除
+	now := time.Now().Format(time.RFC3339)
 	for _, cid := range allIDs {
-		if _, err = tx.Exec("DELETE FROM backlinks WHERE source_doc_id IN (SELECT id FROM knowledge_documents WHERE category_id = ?)", cid); err != nil {
-			return fmt.Errorf("delete backlinks for %s: %w", cid, err)
+		if _, err = tx.Exec("UPDATE knowledge_categories SET deleted_at = ?, archived_at = NULL WHERE id = ?", now, cid); err != nil {
+			return fmt.Errorf("soft delete category %s: %w", cid, err)
 		}
-		if _, err = tx.Exec("DELETE FROM knowledge_documents WHERE category_id = ?", cid); err != nil {
-			return fmt.Errorf("delete docs for %s: %w", cid, err)
-		}
-		if _, err = tx.Exec("DELETE FROM knowledge_categories WHERE id = ?", cid); err != nil {
-			return fmt.Errorf("delete category %s: %w", cid, err)
+		if _, err = tx.Exec("UPDATE knowledge_documents SET deleted_at = ?, archived_at = NULL WHERE category_id = ?", now, cid); err != nil {
+			return fmt.Errorf("soft delete docs of %s: %w", cid, err)
 		}
 	}
+	// 清理快捷访问引用(子树下所有文档)
+	var docIDs []string
+	for _, cid := range allIDs {
+		rows, err := tx.Query("SELECT id FROM knowledge_documents WHERE category_id = ?", cid)
+		if err != nil {
+			return fmt.Errorf("collect docs for %s: %w", cid, err)
+		}
+		for rows.Next() {
+			var did string
+			if rows.Scan(&did) == nil {
+				docIDs = append(docIDs, did)
+			}
+		}
+		rows.Close()
+	}
+	for _, did := range docIDs {
+		if _, err = tx.Exec("DELETE FROM knowledge_quick_access WHERE doc_id = ?", did); err != nil {
+			return fmt.Errorf("clean quick access: %w", err)
+		}
+	}
+	return tx.Commit()
+}
 
+// DeleteKnowledgeCategory 移入回收站(软删除,兼容旧调用)
+func DeleteKnowledgeCategory(id string) error { return SoftDeleteKnowledgeCategory(id) }
+
+// RestoreKnowledgeCategory 从回收站恢复(级联子树)
+func RestoreKnowledgeCategory(id string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin restore: %w", err)
+	}
+	defer tx.Rollback()
+	allIDs, err := collectDescendantCategoryIDs(tx, id)
+	if err != nil {
+		return fmt.Errorf("collect descendants: %w", err)
+	}
+	allIDs = append([]string{id}, allIDs...)
+	for _, cid := range allIDs {
+		if _, err = tx.Exec("UPDATE knowledge_categories SET deleted_at = NULL WHERE id = ?", cid); err != nil {
+			return fmt.Errorf("restore category %s: %w", cid, err)
+		}
+		if _, err = tx.Exec("UPDATE knowledge_documents SET deleted_at = NULL WHERE category_id = ?", cid); err != nil {
+			return fmt.Errorf("restore docs of %s: %w", cid, err)
+		}
+	}
 	return tx.Commit()
 }
 
@@ -983,24 +1025,34 @@ func UpdateKnowledgeDocument(id string, updates map[string]interface{}) error {
 	return nil
 }
 
-func DeleteKnowledgeDocument(id string) error {
+// SoftDeleteKnowledgeDocument 移入回收站;同步清理快捷引用
+func SoftDeleteKnowledgeDocument(id string) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback()
 
-	if _, err = tx.Exec("DELETE FROM backlinks WHERE source_doc_id = ? OR target_doc_id = ?", id, id); err != nil {
-		return fmt.Errorf("delete backlinks: %w", err)
+	now := time.Now().Format(time.RFC3339)
+	if _, err = tx.Exec("UPDATE knowledge_documents SET deleted_at = ?, archived_at = NULL WHERE id = ?", now, id); err != nil {
+		return fmt.Errorf("soft delete doc: %w", err)
 	}
-	if _, err = tx.Exec("DELETE FROM knowledge_documents WHERE id = ?", id); err != nil {
-		return fmt.Errorf("delete doc: %w", err)
+	if _, err = tx.Exec("DELETE FROM knowledge_quick_access WHERE doc_id = ?", id); err != nil {
+		return fmt.Errorf("clean quick access: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit delete doc: %w", err)
 	}
-	_ = DeleteSnapshot("knowledge", id)
 	return nil
+}
+
+// DeleteKnowledgeDocument 移入回收站(软删除,兼容旧调用)
+func DeleteKnowledgeDocument(id string) error { return SoftDeleteKnowledgeDocument(id) }
+
+// RestoreKnowledgeDocument 从回收站恢复单个文档
+func RestoreKnowledgeDocument(id string) error {
+	_, err := db.Exec("UPDATE knowledge_documents SET deleted_at = NULL WHERE id = ?", id)
+	return err
 }
 
 func scanKnowledgeDocs(rows *sql.Rows) ([]*KnowledgeDocument, error) {
